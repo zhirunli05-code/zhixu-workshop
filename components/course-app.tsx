@@ -733,6 +733,10 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       setErrorBanner('请先选择至少一个已配置有效工序的订单');
       return;
     }
+    await runSelection(selectedOrderIds, startAtLocal);
+  }
+
+  async function runSelection(selectedOrderIds: string[], startAtLocal: string, revision = false) {
     setBusy(true);
     try {
       const { data, warnings } = await apiJson<CandidateDTO>('/api/scheduling/run', {
@@ -748,11 +752,11 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       if (warnings?.length) {
         setWarningBanner(`检测到 ${warnings.length} 个订单预计晚交，详情见下方提示`);
       }
-      notify(`排程完成：生成 ${data.tasks.length} 条任务，候选 30 分钟内有效`);
+      notify(revision ? "Q02 已启用，重新排程完成。请核对结果并保存为同组第二版。" : `排程完成：生成 ${data.tasks.length} 条任务，候选 30 分钟内有效`);
     } catch (err) {
       setCandidate(null);
       setSaveRequestKey('');
-      setErrorBanner((err as Error).message);
+      setErrorBanner((revision ? 'Q02 已启用，重新排程失败，请重试。' : '') + (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -842,6 +846,9 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       );
       setActiveDetail(data);
       setReviewOpinion('');
+      if (decision === 'REJECTED' && firstRound && viewer.role === 'admin') {
+        setPromptBackup(true);
+      }
       await loadDrafts(section);
       if (warnings?.length) {
         setWarningBanner(warnings.join('；'));
@@ -882,9 +889,10 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     setBusy(true);
     try {
       await apiJson('/api/equipment/Q02',{method:'PUT',body:JSON.stringify({enabled:true,rejectedId:detail.id})});
-      await loadEquipment();
       handleCopyDraftToSchedule(detail);
-      notify('已启用 Q02 并复制第一版输入。请保持原开工时间，运行排程并保存同组第二版。');
+      const selection = copySelection(detail.input);
+      await runSelection(selection.ids, selection.localStart, true);
+      void loadEquipment().catch(() => setWarningBanner('设备列表刷新失败，请重新打开设备管理核对。'));
     } catch (err) {
       setErrorBanner((err as Error).message);
     } finally {
@@ -894,6 +902,18 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
 
   const metrics = demo && activeDetail ? resourceSummary(activeDetail) : null;
   const firstRound = metrics && !metrics.backup && activeDetail?.version === 1;
+  const [promptBackup, setPromptBackup] = useState(false);
+  const backupDialog = useRef<HTMLDialogElement>(null);
+  const backupBanner = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (promptBackup) backupDialog.current?.showModal();
+  }, [promptBackup]);
+  const backupAction = firstRound && activeDetail?.status === 'REJECTED' && viewer.role === 'admin' && !activeDetail.comparison ? (
+    <button type="button" className="primary-button" disabled={busy} onClick={() => {
+      setPromptBackup(false);
+      void enableBackup(activeDetail);
+    }}>启用 Q02 并重新排程</button>
+  ) : null;
   // Derived KPI metrics for scheduling
   const resource = demo && candidate ? resourceSummary(candidate) : null;
   const scheduleMetrics = useMemo(() => {
@@ -1987,6 +2007,12 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
               ) : (
                 /* 草案详情 / 审核详情视图（严格对齐图 6-4） */
                 <>
+                  {backupAction && <section ref={backupBanner} className="backup-banner">
+                    <div><strong>第一版已驳回，建议启用备用质检工位 Q02</strong>
+                      <p>沿用第一版订单、交期和开工时间，自动重新排程。</p>
+                    </div>
+                    {backupAction}
+                  </section>}
                   <section className="kpi-grid">
                     <article className="kpi-card">
                       <p>当前状态</p>
@@ -2031,10 +2057,6 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                     <h3>质检资源 · {metrics.stations}</h3>
                     <p>累计等候质检 {Number(metrics.wait.toFixed(2))} 小时，{metrics.late} 单晚交，累计晚交 {Number(metrics.hours.toFixed(2))} 小时。</p>
                     {firstRound && activeDetail.status==='PENDING' && <p>请核对质检排队情况。若需增开备用工位，请先填写意见并驳回重编。</p>}
-                    {firstRound && activeDetail.status==='REJECTED' && viewer.role==='admin' && !activeDetail.comparison &&
-                      <button type="button" className="primary-button" disabled={busy} onClick={()=>void enableBackup(activeDetail)}>
-                        启用 Q02 并复制第一版输入
-                      </button>}
                   </section>}
                   <section className="panel">
                     <div className="panel-head">
@@ -2329,6 +2351,22 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       </section>
 
       {/* 修改本人密码弹窗（顶栏统一入口） */}
+      {promptBackup && backupAction && metrics && (
+        <dialog ref={backupDialog} className="backup-dialog" aria-labelledby="backup-title"
+          onCancel={() => setPromptBackup(false)}
+          onClose={() => setPromptBackup(false)}>
+          <h2 id="backup-title">第一版已驳回</h2>
+          <p>第一版累计等待质检 {Number(metrics.wait.toFixed(2))} 小时，预计 {metrics.late} 单晚交。现在启用备用质检工位 Q02 并重新排程吗？</p>
+          <p>订单、交期和开工时间保持不变。核对新结果后，请手动保存第二版。</p>
+          <div>
+            {backupAction}
+            <button type="button" className="secondary-button" onClick={() => {
+              setPromptBackup(false);
+              backupBanner.current?.scrollIntoView({block: 'center'});
+            }}>稍后处理</button>
+          </div>
+        </dialog>
+      )}
       {pwdModalOpen ? (
         <div
           className="modal-backdrop"

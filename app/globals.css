@@ -2053,3 +2053,33 @@ textarea:focus-visible {
     display: none;
   }
 }
+
+.backup-dialog {
+  margin: auto;
+  width: min(470px, 92vw);
+  padding: 26px;
+  border: 0;
+  border-radius: 18px;
+  color: #16334b;
+  background: white;
+  box-shadow: 0 18px 60px #102a4340;
+}
+.backup-dialog::backdrop { background: #102a4399; }
+.backup-banner, .backup-dialog > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.backup-dialog p { margin: 16px 0; line-height: 1.7; }
+.backup-banner {
+  justify-content: space-between;
+  background: #edf8ff;
+  color: #164368;
+  border: 1px solid #99c9ef;
+  border-left: 5px solid #1971bb;
+  border-radius: 14px;
+  padding: 18px;
+  margin-bottom: 16px;
+}
+.backup-banner p { margin: 6px 0 0; }
