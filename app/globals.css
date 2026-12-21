@@ -2083,3 +2083,9 @@ textarea:focus-visible {
   margin-bottom: 16px;
 }
 .backup-banner p { margin: 6px 0 0; }
+
+.backup-dialog.resource-dialog { width: min(620px,94vw); max-height: 88vh; overflow: auto; }
+.resource-choice { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid #cee2ee; }
+.resource-choice span { font-size: 14px; color: #496579; }
+.resource-choice label { display:flex; align-items:center; gap:10px; background:#edf8ff; padding:10px; border-radius:8px; cursor:pointer; }
+.resource-choice input { width:18px; height:18px; accent-color:#1971bb; }

@@ -131,15 +131,20 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   const due=(await (await call(a,'orders/FL-501')).json()).data.due;
   const startAt=toShanghaiInputValue(due).slice(0,10)+'T08:00:00+08:00';
   let candidateId="";
+  const qualityStats=(result: Parameters<typeof resourceSummary>[0])=>{
+    const summary=resourceSummary(result);
+    const group=summary.groups.find(g=>g.type==='quality')!;
+    return {backup:group.codes.includes('Q02'),stations:group.codes.join('、'),wait:group.wait,
+      late:summary.late,hours:summary.hours,end:toShanghaiInputValue(new Date(summary.end).toISOString()).slice(11,16)};
+  };
   const run=async(cookie:string)=>{
     const result=await (await call(cookie,'scheduling/run',{orderIds,startAt})).json();
     assert.equal(result.data.tasks.length,12);
     candidateId=result.data.candidateId;
-    const summary=resourceSummary(result.data)!;
-    return {...summary,end:toShanghaiInputValue(new Date(summary.end).toISOString()).slice(11,16)};
+    return qualityStats(result.data);
   };
   const first=await run(a);
-  assert.deepEqual(first,{key:first.key,backup:false,stations:'Q01',wait:10,late:3,hours:8,end:'20:00'});
+  assert.deepEqual(first,{backup:false,stations:'Q01',wait:10,late:3,hours:8,end:'20:00'});
   const save=async(groupId?:string)=>{
     const r=await call(a,'drafts',{name:'法兰质检排程',groupId,candidateId,requestKey:crypto.randomUUID()});
     const payload=await r.json();
@@ -160,18 +165,18 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   const { rerunWithBackup } = await import('../lib/backup-revision');
   const rejected = (await (await call(a,p1)).json()).data;
   const steps: string[] = [];
-  const rerun = await rerunWithBackup(rejected, async (url, init) => {
+  const rerun = await rerunWithBackup(rejected, ['Q02'], async (url, init) => {
     steps.push(url);
     const response = await localFetch(base+url, {...init, headers:{cookie:a,origin:base,'content-type':'application/json'}});
     assert.equal(response.status,200);
     return response.json();
-  }, () => steps.push('enabled'));
-  assert.deepEqual(steps, ['/api/equipment/Q02','enabled','/api/scheduling/run']);
+  });
+  assert.deepEqual(steps, ['/api/scheduling/run']);
   candidateId = rerun.candidateId;
   assert.equal(rerun.tasks.length,12);
-  const stats = resourceSummary(rerun)!;
-  const second = {...stats,end:toShanghaiInputValue(new Date(stats.end).toISOString()).slice(11,16)};
-  assert.deepEqual(second,{key:first.key,backup:true,stations:'Q01、Q02',wait:2,late:0,hours:0,end:'16:00'});
+  const second=qualityStats(rerun);
+  assert.equal(rerun.input.start,rejected.input.start);
+  assert.deepEqual(second,{backup:true,stations:'Q01、Q02',wait:2,late:0,hours:0,end:'16:00'});
   const v2=await save(v1.groupId);
   assert.equal(v2.version,2);
   assert.equal(v2.groupId,v1.groupId);
@@ -186,14 +191,49 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
       const expected=[first,second][i];
       assert.equal(row.version,i+1);
       assert.equal(row.status,i?'APPROVED':'REJECTED');
-      assert.equal(row.stations,expected.stations);
-      assert.equal(row.wait,expected.wait);
+      const quality=row.groups.find((g:{type:string})=>g.type==='quality');
+      assert.equal(quality.codes.join('、'),expected.stations);
+      assert.equal(quality.wait,expected.wait);
+      assert.ok(row.totalWait>=quality.wait);
       assert.equal(row.late,expected.late);
       assert.equal(row.hours,expected.hours);
       assert.equal(toShanghaiInputValue(new Date(row.end).toISOString()).slice(11,16),expected.end);
     }
   }
   console.log('质检对照 08:00', [first,second].map(r=>[r.stations,r.wait,r.late,r.hours,r.end]));
+  const mixed=['JM-201','JM-202','JM-203','XT-301','XT-302','XT-303'];
+  const original=(await (await call(a,'scheduling/run',{orderIds:mixed,startAt})).json()).data;
+  candidateId=original.candidateId;
+  const before=await save();
+  const mixedPath='drafts/'+before.id;
+  const adjust=(equipmentIds:string[],start=startAt)=>call(a,'scheduling/run',{
+    rejectedId:before.id,equipmentIds,orderIds:mixed,startAt:start});
+  assert.equal((await adjust(['G02'])).status,409);
+  assert.equal((await call(a,mixedPath+'/submit',{})).status,200);
+  assert.equal((await call(a,mixedPath+'/review',{decision:'REJECTED',opinion:'调整设备资源'})).status,200);
+  const available=async()=>(await (await call(a,mixedPath+'?resources=1')).json()).data.options;
+  assert.deepEqual((await available()).map((e:{code:string})=>e.code),['F03','G02']);
+  assert.equal((await adjust(['G02','A01'])).status,409);
+  assert.equal((await adjust(['G02','G02'])).status,400);
+  assert.equal((await adjust(['F03','G02'],startAt.replace('T08','T09'))).status,409);
+  assert.ok((await available()).every((e:{enabled:boolean})=>!e.enabled));
+  const updated=await adjust(['G02','F03']);
+  const response=await updated.json();
+  assert.equal(updated.status,200,JSON.stringify(response.message));
+  candidateId=response.data.candidateId;
+  const after=await save(before.groupId);
+  const afterPath='drafts/'+after.id;
+  assert.equal((await call(a,afterPath+'/submit',{})).status,200);
+  assert.equal((await call(a,afterPath+'/review',{decision:'APPROVED',opinion:'已核对设备'})).status,200);
+  const pair=(await (await call(a,mixedPath)).json()).data.comparison;
+  assert.equal(pair[1].equipment.length,pair[0].equipment.length+2);
+  assert.equal(pair[1].start,pair[0].start);
+  for(const type of ['grinder','five_axis']){
+    const waits=pair.map((row:ReturnType<typeof resourceSummary>)=>row.groups.find(g=>g.type===type)!.wait);
+    console.log(type,waits);
+    assert.ok(waits[1]<waits[0]);
+  }
+  assert.equal((await adjust(['F03'])).status,409);
   const decision=await call(a,'drafts/'+pendingId+'/review',{decision:'APPROVED',opinion:'已核对'});
   assert.equal(decision.status,409);
   assert.equal((await decision.json()).code,'STALE_INPUT');

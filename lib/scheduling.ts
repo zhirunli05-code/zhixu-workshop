@@ -79,6 +79,7 @@ export interface LatenessWarning {
 }
 
 export interface CandidateDTO {
+  revisionOf?: {groupId:string;version:number};
   candidateId: string;
   ownerId: string;
   createdAt: string;

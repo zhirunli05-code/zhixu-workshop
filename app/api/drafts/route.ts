@@ -1,5 +1,3 @@
-import { isFlange } from '@/lib/resource-summary';
-import { criticalInputEqual } from '@/lib/scheduling';
 import { withPlanningLock, withWorkspace } from '@/lib/workspace';
 import {
   buildCriticalInput,
@@ -11,7 +9,6 @@ import {
 import {
   ApiError,
   assertSameOrigin,
-  getSessionToken,
   handleError,
   ok,
   parsePagination,
@@ -126,7 +123,7 @@ export async function POST(req: Request) {
     const candidateId = requireUuid(body.candidateId, 'candidateId', '候选编号');
     const name = requireText(body.name, 'name', '草案名称', 1, 100);
     const requestKey = requireUuid(body.requestKey, 'requestKey', '幂等请求键');
-    const demo = (await getSessionToken()).startsWith('demo.');
+
     const requestedGroupId = body.groupId ? requireUuid(body.groupId, 'groupId', '草案组编号') : undefined;
     const digest = computeSaveDigest(candidateId, name, requestedGroupId);
 
@@ -176,20 +173,8 @@ export async function POST(req: Request) {
         );
       }
 
-      if (demo && isFlange(candidate.input)) {
-        const backup = candidate.input.equipment.some(e=>e.code==='Q02');
-        if (backup && !requestedGroupId) {
-          throw new ApiError(409,'COPY_REQUIRED','请从已驳回的第一版复制输入并同组重排');
-        }
-        if (requestedGroupId) {
-          const first = await client.query(
-            'SELECT status,input_snapshot FROM course_drafts WHERE group_id=$1 AND version_no=1',[requestedGroupId]);
-          const original = first.rows[0];
-          if (!backup || original?.status !== 'REJECTED' ||
-              !criticalInputEqual(original.input_snapshot,{...candidate.input,equipment:candidate.input.equipment.filter(e=>e.code!=='Q02')})) {
-            throw new ApiError(409,'INVALID_COMPARISON','请先驳回第一版并启用 Q02，保持原订单、工序、交期和开工时间不变');
-          }
-        }
+      if (candidate.revisionOf && requestedGroupId !== candidate.revisionOf.groupId) {
+        throw new ApiError(409,'INVALID_GROUP','调整设备后的结果须保存到原草案组');
       }
       // 4. Resolve groupId & version_no
       let groupId = requestedGroupId;
@@ -206,6 +191,9 @@ export async function POST(req: Request) {
           throw new ApiError(403, 'FORBIDDEN', '仅该草案组的最初编制者可创建同组新版本，请另建新草案组');
         }
         versionNo = Number(chainRes.rows[chainRes.rows.length - 1].version_no) + 1;
+        if (candidate.revisionOf && versionNo !== candidate.revisionOf.version+1) {
+          throw new ApiError(409,'NEW_VERSION','已存在更新的草案版本，请刷新');
+        }
       } else {
         groupId = crypto.randomUUID();
       }

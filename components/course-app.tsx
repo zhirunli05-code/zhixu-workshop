@@ -285,16 +285,21 @@ function ScheduleResultsView({
 }
 
 type Metric = ReturnType<typeof versionMetrics>;
-type Detail = DraftDTO & { comparison?: Metric[] };
+type Detail = DraftDTO & { comparison?: Metric[]; hasNewer?: boolean; options?: EquipmentDTO[] };
 
 function VersionComparison({rows}:{rows:Metric[]}) {
   const [a,b]=rows;
-  const pair = a.wait !== null && b.wait !== null;
+  const types = [...new Set(rows.flatMap(m=>m.groups.map(g=>g.type)))];
   const fields: [string,(m:Metric)=>string][] = [
     ['排程起点',m=>formatShanghai(m.start)],
     ['订单 / 任务',m=>m.count+' 单 / '+m.tasks+' 道'],
-    ['可用质检工位',m=>m.stations || '无'],
-    ...(pair ? [['累计等候质检',(m:Metric)=>Number(m.wait!.toFixed(2))+' 小时'] as [string,(m:Metric)=>string]] : []),
+    ['可用设备数',m=>m.equipment.length+' 台'],
+    ['相比前版新增',m=>m===a ? '—' : b.equipment.filter(e=>!a.equipment.some(x=>x.id===e.id)).map(e=>e.code+' '+typeName(e.type)).join('、') || '无'],
+    ['累计工序等待',m=>Number(m.totalWait.toFixed(2))+' 小时'],
+    ...types.map((type):[string,(m:Metric)=>string]=>[typeName(type),m=>{
+      const group=m.groups.find(g=>g.type===type);
+      return group ? group.codes.join('、')+' · 等待 '+Number(group.wait.toFixed(2))+' 小时' : '—';
+    }]),
     ['晚交订单',m=>m.late+' 单'],
     ['累计晚交',m=>Number(m.hours.toFixed(2))+' 小时'],
     ['末单完工',m=>formatShanghai(m.end)],
@@ -302,7 +307,7 @@ function VersionComparison({rows}:{rows:Metric[]}) {
   ];
   return <section className="panel">
     <h3>同组版本对比 · V{a.version} 与 V{b.version}</h3>
-    <p>按各版保存的输入和任务统计，设备后续变更不影响结果。</p>
+    <p>仅统计订单所需类型的可用设备。等待从开工或上道工序完成算至本工序开始，按订单累加。</p>
     <div style={{overflowX:'auto'}}><table style={{width:'100%',minWidth:520,tableLayout:'fixed'}}>
       <thead><tr><th style={{width:'24%'}}>排程指标</th>{rows.map(m=>
         <th key={m.version}>V{m.version} · {STATUS_LABELS[m.status]}</th>)}</tr></thead>
@@ -668,7 +673,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       }
       formEl.reset();
       setEditingEq(null);
-      if (demo && candidate && resourceSummary(candidate)) {
+      if (candidate) {
         setCandidate(null);
         setSaveRequestKey('');
       }
@@ -847,7 +852,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       );
       setActiveDetail(data);
       setReviewOpinion('');
-      if (decision === 'REJECTED' && firstRound && viewer.role === 'admin') {
+      if (decision === 'REJECTED' && viewer.role === 'admin') {
         setPromptBackup(true);
       }
       await loadDrafts(section);
@@ -885,29 +890,43 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     );
   }
 
-  const [backupProgress, setBackupProgress] = useState('');
+  const [options,setOptions] = useState<EquipmentDTO[] | null>(null);
+  const [chosen,setChosen] = useState<string[]>([]);
+  const picker = useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    if (options) picker.current?.showModal();
+  },[options]);
+
+  async function chooseResources(detail: DraftDTO) {
+    clearAlerts();
+    setBusy(true);
+    try {
+      const {data} = await apiJson<Detail>(`/api/drafts/${detail.id}?resources=1`);
+      if (!data.options) throw new Error('该草案已有新版本或不可调整，请刷新草案记录。');
+      setChosen(data.options.filter(e=>e.enabled).map(e=>e.id));
+      setOptions(data.options);
+    } catch (err) {
+      setErrorBanner((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function enableBackup(detail: DraftDTO) {
     clearAlerts();
     setBusy(true);
+    setOptions(null);
     setRevision(null);
-    let enabled = false;
     try {
-      setBackupProgress('正在启用备用质检工位 Q02…');
-      const data = await rerunWithBackup(detail, apiJson, () => {
-        enabled = true;
-        setBackupProgress('Q02 已启用，正在按原订单和开工时间重排…');
-        if (candidate && resourceSummary(candidate)) {
-          setCandidate(null);
-          setSaveRequestKey('');
-        }
-        void loadEquipment().catch(() => setWarningBanner('请重新打开设备管理核对设备状态。'));
-      });
-      setRevision({parentId: detail.id, result: data, requestKey: crypto.randomUUID()});
-      notify('已启用 Q02 并完成重排，请核对第二版后重新提交。');
+      const data = await rerunWithBackup(detail, chosen, apiJson);
+      setCandidate(null);
+      setSaveRequestKey('');
+      void loadEquipment().catch(()=>setWarningBanner('请重新打开设备管理核对状态。'));
+      setRevision({parentId: detail.id, result:data, requestKey:crypto.randomUUID()});
+      notify('设备资源已调整，请核对新版本后重新提交。');
     } catch (err) {
-      setErrorBanner((enabled ? 'Q02 已启用，重排失败。' : '') + (err as Error).message);
+      setErrorBanner((err as Error).message);
     } finally {
-      setBackupProgress('');
       setBusy(false);
     }
   }
@@ -934,8 +953,11 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     }
   }
 
-  const metrics = demo && activeDetail ? resourceSummary(activeDetail) : null;
-  const firstRound = metrics && !metrics.backup && activeDetail?.version === 1;
+  const metrics = activeDetail ? resourceSummary(activeDetail) : null;
+  const longest = metrics?.groups[0];
+  const suggestion = longest && longest.wait>0
+    ? typeName(longest.type)+'累计等待最长（'+Number(longest.wait.toFixed(2))+' 小时），建议优先核对该类设备。'
+    : '当前没有工序排队，请核对交期和加工时长。';
   const [promptBackup, setPromptBackup] = useState(false);
   const backupDialog = useRef<HTMLDialogElement>(null);
   const backupBanner = useRef<HTMLElement>(null);
@@ -943,20 +965,21 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
   useEffect(() => {
     if (promptBackup) backupDialog.current?.showModal();
   }, [promptBackup]);
-  const canOptimize = firstRound && activeDetail?.status === 'REJECTED' && viewer.role === 'admin' && !activeDetail.comparison;
+  const canOptimize = activeDetail?.status === 'REJECTED' && !activeDetail.hasNewer &&
+    (viewer.role === 'admin' || (viewer.role === 'planner' && viewer.id===activeDetail.authorId));
   const preview = canOptimize && section === 'drafts' && revision?.parentId === activeDetail?.id ? revision?.result : null;
   const nextMetrics = preview && resourceSummary(preview);
   const backupAction = canOptimize && activeDetail ? (
     <button type="button" className="primary-button" disabled={busy} onClick={() => {
       setPromptBackup(false);
       setSection('drafts');
-    }}>前往草案记录调整设备</button>
+    }}>前往草案记录调整设备资源</button>
   ) : null;
   useEffect(() => {
     if (section === 'drafts' && canOptimize) (backupButton.current ?? backupBanner.current)?.scrollIntoView({block: 'center'});
   }, [section, canOptimize, preview]);
   // Derived KPI metrics for scheduling
-  const resource = demo && candidate ? resourceSummary(candidate) : null;
+  const resource = candidate ? resourceSummary(candidate) : null;
   const scheduleMetrics = useMemo(() => {
     const picked = scheduleOrders.filter((o) => selectedOrderIds.includes(o.id));
     const totalOps = picked.reduce((sum, o) => sum + o.operations.length, 0);
@@ -1796,24 +1819,9 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                 <>
                   {resource && (
                     <section className="highlight-box">
-                      <h3>法兰订单 · 质检工位分配</h3>
-                      <div style={{overflowX:'auto'}}>
-                        <table style={{width:'100%',whiteSpace:'nowrap'}}>
-                          <thead><tr><th>可用工位</th><th>累计等候质检</th><th>晚交订单</th><th>累计晚交</th><th>末单完工</th></tr></thead>
-                          <tbody>
-                            {[resource].map(row => (
-                              <tr key={row.stations}>
-                                <td>{row.stations}</td><td>{Number(row.wait.toFixed(2))} 小时</td>
-                                <td>{row.late} 单</td><td>{Number(row.hours.toFixed(2))} 小时</td>
-                                <td>{formatShanghai(row.end)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      <p>{resource.backup
-                        ? '请保存同组新版本并提交审核。通过后，可在历史审核中查看两版指标。'
-                        : '请先保存第一版并提交审核。负责人驳回后，在草案记录中增添 Q02 并重新提交。'}</p>
+                      <h3>设备资源与工序等待</h3>
+                      <p>{resource.groups.map(g=>typeName(g.type)+' '+g.codes.join('、')+' 等待 '+Number(g.wait.toFixed(2))+' 小时').join('；')}</p>
+                      <p>如因设备不足被驳回，可在草案记录中调整设备资源并重新排程。</p>
                     </section>
                   )}
                   <ScheduleResultsView
@@ -1875,7 +1883,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                       ? '核对已提交版本的工时、交期、人员物料及实际在制安排，任务与甘特图始终保持只读。'
                       : section === 'history'
                       ? '查阅已通过与已驳回的历史固定版本、输入快照及最终审核意见。'
-                      : '可查看车间全部草案版本。' + (demo && viewer.role === 'admin' ? '法兰质检第一版被驳回后，可在详情中增添 Q02 并重新排程。' : '') + (viewer.role === 'admin' ? '管理员可提交任意草稿。' : '计划员可提交本人草稿。')}
+                      : '草案被驳回后，打开最新版本，选择“调整设备资源并重新排程”。' + (viewer.role === 'admin' ? '管理员可提交任意草稿。' : '计划员可提交本人草稿。')}
                   </p>
                 </div>
                 {activeDetail ? (
@@ -2001,7 +2009,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                                 className="text-button"
                                 onClick={() => void openDraftDetail(d.id)}
                               >
-                                {section === 'pending' ? '进入审核 →' : section === 'history' ? '详情与版本对比' : '查看详情'}
+                                {section === 'pending' ? '进入审核 →' : section === 'history' ? '详情与版本对比' : d.status==='REJECTED' ? '查看驳回意见与资源调整' : '查看详情'}
                               </button>
                             </td>
                           </tr>
@@ -2026,18 +2034,18 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                   {canOptimize && metrics && (
                     <section ref={backupBanner} className="backup-banner">
                       <div>
-                        <strong>第一版已驳回 · {preview ? '核对第二版' : '调整质检设备'}</strong>
-                        <p>保留原订单、交期和开工时间 {copySelection(activeDetail.input).localStart.replace('T', ' ')}，在原草案组生成第二版。</p>
+                        <strong>V{activeDetail.version} 已驳回 · {preview ? '核对新版本' : '设备资源调整提醒'}</strong>
+                        <p>{suggestion} 保留原订单、交期和开工时间 {copySelection(activeDetail.input).localStart.replace('T',' ')}。</p>
                         {activeDetail.review && <p>驳回意见：{activeDetail.review.opinion}</p>}
-                        {nextMetrics && <p>质检工位：{nextMetrics.stations}，累计等待由 {metrics.wait} 小时变为 {nextMetrics.wait} 小时，晚交由 {metrics.late} 单变为 {nextMetrics.late} 单。</p>}
+                        {nextMetrics && <p>新增设备：{nextMetrics.equipment.filter(e=>!metrics.equipment.some(x=>x.id===e.id)).map(e=>e.code+' '+typeName(e.type)).join('、')}。累计工序等待 {Number(metrics.totalWait.toFixed(2))} → {Number(nextMetrics.totalWait.toFixed(2))} 小时，晚交 {metrics.late} → {nextMetrics.late} 单，累计晚交 {Number(metrics.hours.toFixed(2))} → {Number(nextMetrics.hours.toFixed(2))} 小时。</p>}
                       </div>
                       {section !== 'drafts' ? backupAction : preview && Date.parse(preview.expiresAt) > nowMs ? (
                         <button type="button" className="primary-button" disabled={busy}
-                          onClick={() => void resubmitRevision(activeDetail)}>保存第二版并重新提交审核</button>
+                          onClick={() => void resubmitRevision(activeDetail)}>保存 V{activeDetail.version+1} 并重新提交审核</button>
                       ) : null}
                     </section>
                   )}
-                  {preview && <ScheduleResultsView tasks={preview.tasks} lateness={preview.lateness} titlePrefix="第二版预览（未提交）" />}
+                  {preview && <ScheduleResultsView tasks={preview.tasks} lateness={preview.lateness} titlePrefix="新版本预览（未提交）" />}
                   <section className="kpi-grid">
                     <article className="kpi-card">
                       <p>当前状态</p>
@@ -2079,9 +2087,9 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
 
                   {activeDetail.comparison && <VersionComparison rows={activeDetail.comparison}/>}
                   {metrics && <section className="highlight-box">
-                    <h3>质检资源 · {metrics.stations}</h3>
-                    <p>累计等候质检 {Number(metrics.wait.toFixed(2))} 小时，{metrics.late} 单晚交，累计晚交 {Number(metrics.hours.toFixed(2))} 小时。</p>
-                    {section === 'pending' && firstRound && activeDetail.status==='PENDING' && <p>请核对质检排队情况。若需增开备用工位，请先填写意见并驳回重编。</p>}
+                    <h3>设备资源与工序等待</h3>
+                    <p>{metrics.groups.map(g=>typeName(g.type)+' '+g.codes.join('、')+' 等待 '+Number(g.wait.toFixed(2))+' 小时').join('；')}</p>
+                    {section==='pending' && activeDetail.status==='PENDING' && <p>{suggestion} 如需调整设备资源，请填写意见并驳回重编。</p>}
                   </section>}
                   <section className="panel">
                     <div className="panel-head">
@@ -2147,22 +2155,17 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                           </button>
                         ) : null}
                         {section === 'drafts' ? (
-                          !preview || Date.parse(preview.expiresAt) <= nowMs ? (
-                            <>
-                              <button ref={backupButton} type="button" className="primary-button"
-                                disabled={busy || !canOptimize}
-                                onClick={() => void enableBackup(activeDetail)}>
-                                {backupProgress || '增添备用质检工位 Q02 并重新排程'}
-                              </button>
-                              {!canOptimize && <span>仅管理员可在演示模式下对已驳回、尚未完成对比的法兰质检第一版执行此操作。</span>}
-                              {preview && <span>预览已过期，请重新排程。</span>}
-                            </>
-                          ) : null
+                          canOptimize && (!preview || Date.parse(preview.expiresAt)<=nowMs) ? (
+                            <button ref={backupButton} type="button" className="primary-button"
+                              disabled={busy} onClick={()=>void chooseResources(activeDetail)}>
+                              {preview ? '预览已过期，重新调整设备资源' : '调整设备资源并重新排程'}
+                            </button>
+                          ) : activeDetail.hasNewer && activeDetail.status==='REJECTED' ? <span>已有新版本，请查看最新草案。</span> : null
                         ) : (
                           <button
                             type="button"
                             className="secondary-button"
-                            disabled={!!firstRound && !activeDetail.comparison && !('REJECTED' === activeDetail.status && viewer.role !== 'admin')}
+                            disabled={busy}
                             onClick={() => handleCopyDraftToSchedule(activeDetail)}
                           >
                             复制输入并重新排程
@@ -2188,10 +2191,10 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                       </p>
                       <div className="field-group">
                         {metrics && <button type="button" className="text-button" disabled={busy}
-                          onClick={()=>setReviewOpinion(metrics.backup
-                            ? '已核实备用质检工位可用，本版晚交 '+metrics.late+' 单。'
-                            : '质检排队导致 '+metrics.late+' 单晚交，累计晚交 '+metrics.hours+' 小时。请启用备用质检工位 Q02，保持原开工时间重新排程。')}>
-                          {metrics.backup ? '填入复核意见' : '填入驳回建议'}
+                          onClick={()=>setReviewOpinion(metrics.late
+                            ? '预计晚交 '+metrics.late+' 单。'+suggestion+'请核对设备资源并重新排程。'
+                            : '已核对设备资源及工序排程，预计全部按期完成。')}>
+                          {metrics.late ? '填入驳回建议' : '填入复核意见'}
                         </button>}
                         <label htmlFor="review-opinion">审核意见（必填，1—1000字）</label>
                         <textarea
@@ -2390,13 +2393,40 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       </section>
 
       {/* 修改本人密码弹窗（顶栏统一入口） */}
+      {options && activeDetail && metrics && (
+        <dialog className="backup-dialog resource-dialog" ref={picker} aria-labelledby="resource-title"
+          onClose={()=>setOptions(null)} onCancel={()=>setOptions(null)}>
+          <h2 id="resource-title">调整设备资源</h2>
+          <p>{activeDetail.name} · V{activeDetail.version}　开工时间 {formatShanghai(activeDetail.input.start)}</p>
+          <p>{suggestion} 等待时间按原版各订单累计，增添设备不保证减少晚交。</p>
+          {metrics.groups.map(group=>{
+            const devices=options.filter(e=>e.type===group.type);
+            return <section key={group.type} className="resource-choice">
+              <strong>{typeName(group.type)} · 等待 {Number(group.wait.toFixed(2))} 小时</strong>
+              <span>原版可用：{group.codes.join('、')}</span>
+              {!devices.length && <span>暂无备用设备</span>}
+              {devices.map(e=><label key={e.id}>
+                <input type="checkbox" checked={chosen.includes(e.id)} disabled={e.enabled}
+                  onChange={event=>setChosen(event.target.checked ? [...chosen,e.id] : chosen.filter(id=>id!==e.id))}/>
+                {e.code} · {e.name}{e.enabled ? '（已启用，自动纳入）' : ''}
+              </label>)}
+            </section>;
+          })}
+          <p role="note">{options.length ? '可多选。确认后将启用所选设备，影响当前工作区后续排程。原版本保留，新版本需另行提交。' : '当前没有匹配的备用设备，请联系管理员核对设备配置。'}</p>
+          <div>
+            <button type="button" className="primary-button" disabled={busy || !chosen.length}
+              onClick={()=>void enableBackup(activeDetail)}>确认调整并重新排程（{chosen.length} 台）</button>
+            <button type="button" className="secondary-button" onClick={()=>setOptions(null)}>取消</button>
+          </div>
+        </dialog>
+      )}
       {promptBackup && backupAction && metrics && (
         <dialog ref={backupDialog} className="backup-dialog" aria-labelledby="backup-title"
           onCancel={() => setPromptBackup(false)}
           onClose={() => setPromptBackup(false)}>
-          <h2 id="backup-title">第一版已驳回</h2>
-          <p>第一版累计等待质检 {Number(metrics.wait.toFixed(2))} 小时，预计 {metrics.late} 单晚交。前往草案记录调整设备吗？</p>
-          <p>在原草案中增添备用质检工位 Q02，核对重排结果后重新提交审核。</p>
+          <h2 id="backup-title">草案已驳回 · 设备资源调整提醒</h2>
+          <p>{suggestion} 预计晚交 {metrics.late} 单。</p>
+          <p>可在草案记录中选择与工序匹配的备用设备，保持原开工时间重排，核对后再提交。</p>
           <div>
             {backupAction}
             <button type="button" className="secondary-button" onClick={() => {

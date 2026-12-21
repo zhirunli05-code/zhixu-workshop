@@ -23,10 +23,22 @@ export async function GET(
          ORDER BY (version_no < $3) DESC, version_no DESC LIMIT 1`,
         [current.groupId,id,current.version]
       );
-      if (!other.rows.length) return current;
+      const newer = await client.query('SELECT 1 FROM course_drafts WHERE group_id=$1 AND version_no>$2 LIMIT 1',[current.groupId,current.version]);
+      const hasNewer = !!newer.rows.length;
+      const canAdjust = current.status==='REJECTED' && !hasNewer &&
+        (user.role==='admin' || (user.role==='planner' && user.id===current.authorId));
+      const options = canAdjust && new URL(_req.url).searchParams.has('resources')
+        ? (await client.query(
+          `SELECT equipment_id AS id,equipment_code AS code,equipment_type AS type,equipment_name AS name,enabled
+           FROM course_equipment WHERE equipment_type=ANY($1::text[]) AND NOT (equipment_id=ANY($2::text[]))
+           ORDER BY equipment_code`,
+          [current.input.orders.flatMap(o=>o.operations.filter(op=>op.isActive!==false).map(op=>op.type)),
+           current.input.equipment.map(e=>e.id)])).rows : undefined;
+      const result = {...current,hasNewer,options};
+      if (!other.rows.length) return result;
       const peer = await loadDraftDetail(client,other.rows[0].draft_id);
       if (!peer) return current;
-      return {...current,comparison:[current,peer].sort((a,b)=>a.version-b.version).map(versionMetrics)};
+      return {...result,comparison:[current,peer].sort((a,b)=>a.version-b.version).map(versionMetrics)};
     });
     if (!detail) {
       throw new ApiError(404, 'NOT_FOUND', '草案版本不存在');
