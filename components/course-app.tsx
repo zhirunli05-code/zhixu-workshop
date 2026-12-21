@@ -1,4 +1,5 @@
 'use client';
+import { resourceSummary } from '@/lib/resource-summary';
 
 import { typeCode, typeLabel, typeName } from '@/lib/equipment-types';
 
@@ -341,6 +342,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
   const [userKeyword, setUserKeyword] = useState('');
 
   // Scheduling state (planner)
+  const [baseline,setBaseline] = useState<ReturnType<typeof resourceSummary>>(null);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [startAtLocal, setStartAtLocal] = useState<string>(() => toShanghaiInputValue());
   const [candidate, setCandidate] = useState<CandidateDTO | null>(null);
@@ -636,6 +638,10 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       }
       formEl.reset();
       setEditingEq(null);
+      if (demo && candidate && resourceSummary(candidate)) {
+        setCandidate(null);
+        setSaveRequestKey('');
+      }
       await loadEquipment();
     } catch (err) {
       setErrorBanner((err as Error).message);
@@ -709,6 +715,8 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
         }),
       });
       if (!matchesSelection(data.input,selectedOrderIds,startAtLocal)) throw new Error('返回结果与所选订单或起始时间不一致，请重新排程');
+      const summary = demo ? resourceSummary(data) : null;
+      if (summary && !summary.backup) setBaseline(summary);
       setCandidate(data);
       setSaveRequestKey(crypto.randomUUID());
       if (warnings?.length) {
@@ -844,6 +852,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
   }
 
   // Derived KPI metrics for scheduling
+  const resource = demo && candidate ? resourceSummary(candidate) : null;
   const scheduleMetrics = useMemo(() => {
     const picked = scheduleOrders.filter((o) => selectedOrderIds.includes(o.id));
     const totalOps = picked.reduce((sum, o) => sum + o.operations.length, 0);
@@ -1585,26 +1594,28 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                     <h3>排程输入选择</h3>
                   </div>
                   <div className="actions-row" style={{ marginTop: 0 }}>
-                    {demo && !revisionGroupId && (
-                      <button type="button" className="secondary-button" disabled={busy || !scheduleOrders.length}
+                    {demo && !revisionGroupId && [
+                      { label:'载入急单案例', pattern:/^CD-10[1-4]$/, name:'传动轴生产排程' },
+                      { label:'载入设备优化案例', pattern:/^FL-50[1-4]$/, name:'法兰质检排程' },
+                    ].map(({label,pattern,name}) => (
+                      <button key={label} type="button" className="secondary-button" disabled={busy || !scheduleOrders.length}
                         onClick={() => {
-                          const group = scheduleOrders.filter(o => /^CD-10[1-4]$/.test(o.code));
-                          const urgent = group.find(o => o.code === 'CD-101');
-                          if (!urgent || group.length !== 4) {
+                          const group = scheduleOrders.filter(o => pattern.test(o.code)).sort((a,b)=>a.code.localeCompare(b.code));
+                          if (group.length !== 4) {
                             setErrorBanner('当前会话缺少案例订单，请退出并重新登录演示模式');
                             return;
                           }
                           clearAlerts();
                           setSelectedOrderIds(group.map(o => o.id));
-                          setStartAtLocal(toShanghaiInputValue(urgent.due).slice(0,10) + 'T08:00');
+                          setStartAtLocal(toShanghaiInputValue(group[0].due).slice(0,10) + 'T08:00');
                           setCandidate(null);
                           setSaveRequestKey('');
-                          setDraftNameInput('传动轴生产排程');
-                          notify('已选择四张传动轴订单，按急件交付日 08:00 开工');
+                          setDraftNameInput(name);
+                          notify(name + '已载入，按首单交付日 08:00 开工');
                         }}>
-                        载入急单案例
+                        {label}
                       </button>
-                    )}
+                    ))}
                     <button
                       disabled={busy} type="button"
                       className="secondary-button"
@@ -1701,6 +1712,28 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
 
               {candidate ? (
                 <>
+                  {resource && (
+                    <section className="highlight-box">
+                      <h3>法兰订单 · 质检工位对比</h3>
+                      <div style={{overflowX:'auto'}}>
+                        <table style={{width:'100%',whiteSpace:'nowrap'}}>
+                          <thead><tr><th>可用工位</th><th>累计等候质检</th><th>晚交订单</th><th>累计晚交</th><th>末单完工</th></tr></thead>
+                          <tbody>
+                            {[...(resource.backup && baseline?.key === resource.key ? [baseline] : []),resource].map(row => (
+                              <tr key={row.stations}>
+                                <td>{row.stations}</td><td>{Number(row.wait.toFixed(2))} 小时</td>
+                                <td>{row.late} 单</td><td>{Number(row.hours.toFixed(2))} 小时</td>
+                                <td>{formatShanghai(row.end)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <p>{resource.backup
+                        ? '累计等候质检为各单从上道工序完工到开始质检的等待时间之和。'
+                        : '在设备管理中启用备用质检工位 Q02 并保存，返回此页直接点“运行排程”。保持订单、交期和开工时间不变。'}</p>
+                    </section>
+                  )}
                   <ScheduleResultsView
                     tasks={candidate.tasks}
                     lateness={candidate.lateness}

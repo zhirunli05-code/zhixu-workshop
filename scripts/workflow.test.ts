@@ -100,10 +100,10 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   async function checkSeed(cookie:string) {
     const read=async(path:string)=>(await (await call(cookie,path)).json()).data;
     const eq=await read('equipment');
-    assert.deepEqual(eq.stats,{total:14,enabled:12,disabled:2});
+    assert.deepEqual(eq.stats,{total:15,enabled:12,disabled:3});
     assert.equal(eq.equipmentTypes.length,6);
     const list=await read('orders?pageSize=20');
-    assert.equal(list.total,12);
+    assert.equal(list.total,16);
     const history=await read('drafts?status=HISTORY');
     assert.equal(history.total,2);
     const pending=await read('reviews/pending');
@@ -125,8 +125,29 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   }
   const a=await login();
   const pendingId=await checkSeed(a);
+  const { resourceSummary }=await import('../lib/resource-summary');
+  const { toShanghaiInputValue }=await import('../lib/selection');
+  const orderIds=['FL-501','FL-502','FL-503','FL-504'];
+  const due=(await (await call(a,'orders/FL-501')).json()).data.due;
+  const startAt=toShanghaiInputValue(due).slice(0,10)+'T08:00:00+08:00';
+  const run=async(cookie:string)=>{
+    const result=await (await call(cookie,'scheduling/run',{orderIds,startAt})).json();
+    assert.equal(result.data.tasks.length,12);
+    const summary=resourceSummary(result.data)!;
+    return {...summary,end:toShanghaiInputValue(new Date(summary.end).toISOString()).slice(11,16)};
+  };
+  const first=await run(a);
+  assert.deepEqual(first,{key:first.key,backup:false,stations:'Q01',wait:10,late:3,hours:8,end:'20:00'});
+  const updated=await localFetch(base+'/api/equipment/Q02',{method:'PUT',
+    headers:{cookie:a,origin:base,'content-type':'application/json'},
+    body:JSON.stringify({name:'备用质检工位',type:'quality',enabled:true})});
+  assert.equal(updated.status,200,await updated.text());
+  const second=await run(a);
+  assert.deepEqual(second,{key:first.key,backup:true,stations:'Q01、Q02',wait:2,late:0,hours:0,end:'16:00'});
+  console.log('质检对照 08:00', [first,second].map(r=>[r.stations,r.wait,r.late,r.hours,r.end]));
   const decision=await call(a,'drafts/'+pendingId+'/review',{decision:'APPROVED',opinion:'已核对'});
-  assert.equal(decision.status,200,await decision.text());
+  assert.equal(decision.status,409);
+  assert.equal((await decision.json()).code,'STALE_INPUT');
   assert.equal((await call(a,'equipment',device)).status,201);
   assert.equal(await count(a),1);
   const order=await (await call(a,'orders',{code:'DEMO-A',name:'轴',due:'2030-01-02T16:00+08:00',
@@ -159,7 +180,10 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   assert.equal((await call(b,'equipment',device)).status,201);
   assert.equal((await call(b,'auth/logout',{})).status,204);
   const c=await login();
-  await checkSeed(c);
+  const restoredId=await checkSeed(c);
+  const restored=await call(c,'drafts/'+restoredId+'/review',{decision:'APPROVED',opinion:'已核对'});
+  assert.equal(restored.status,200,await restored.text());
+  assert.equal((await run(c)).backup,false);
   assert.equal(await count(c),0);
   assert.equal((await call(c,'auth/logout',{})).status,204);
   assert.equal((await db.query("SELECT 1 FROM pg_namespace WHERE nspname LIKE 'demo_%'")).rows.length,0);

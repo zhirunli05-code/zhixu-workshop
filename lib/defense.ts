@@ -4,13 +4,14 @@ import { typeName } from './equipment-types';
 
 const machines: [string,string,number][] = [
   ['L','lathe',3], ['M','mill',3], ['F','five_axis',3],
-  ['G','grinder',2], ['A','assembly',2], ['Q','quality',1],
+  ['G','grinder',2], ['A','assembly',2], ['Q','quality',2],
 ];
 const shaft = [['lathe','外圆车削',4],['mill','键槽铣削',6],['quality','尺寸检验',2]] as const;
 type Route = ReadonlyArray<readonly [string,string,number]>;
 const precision: Route = [['lathe','精车',3],['grinder','外圆磨削',3],['quality','精度检验',1]];
 const housing: Route = [['mill','基准面铣削',2],['five_axis','多面精加工',4],['quality','形位检验',1]];
 const unit: Route = [['five_axis','孔系加工',3],['assembly','部件装配',3],['quality','装配检验',1]];
+const flange: Route = [['lathe','端面车削',2],['mill','孔位铣削',2],['quality','尺寸检验',2]];
 const jobs: [string,string,number,number,Route][] = [
   ['CD-101','减速机输入轴（急件）',1,18,shaft],
   ['CD-102','减速机输出轴',2,12,shaft],
@@ -24,6 +25,10 @@ const jobs: [string,string,number,number,Route][] = [
   ['ZP-402','回转支承组件',5,12,unit],
   ['JM-203','滚轮销轴',5,16,precision],
   ['XT-303','变速箱支座',6,16,housing],
+  ['FL-501','泵端连接法兰',1,14,flange],
+  ['FL-502','电机安装法兰',1,14,flange],
+  ['FL-503','轴承座法兰',1,16,flange],
+  ['FL-504','减速机输出法兰',1,16,flange],
 ];
 
 export async function seedDefense(client: PoolClient, schema: string, now = Date.now()) {
@@ -34,7 +39,7 @@ export async function seedDefense(client: PoolClient, schema: string, now = Date
   const time = (days:number,h:number) => new Date(midnight + days*day + h*hour).toISOString();
   const equipment = machines.flatMap(([prefix,type,count])=>Array.from({length:count},(_,i)=>{
     const code = prefix + '0' + (i+1);
-    return {id:code,code,name:typeName(type)+(i+1)+'号',type,enabled:!['F03','G02'].includes(code)};
+    return {id:code,code,name:code==='Q02'?'备用质检工位':typeName(type)+(i+1)+'号',type,enabled:!['F03','G02','Q02'].includes(code)};
   }));
   const orders = jobs.map(([code,name,days,h,route])=>({
     id:code,code,name,due:time(days,h),
