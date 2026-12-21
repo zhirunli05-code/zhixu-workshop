@@ -1,5 +1,5 @@
 'use client';
-import { resourceSummary } from '@/lib/resource-summary';
+import { resourceSummary, type versionMetrics } from '@/lib/resource-summary';
 
 import { typeCode, typeLabel, typeName } from '@/lib/equipment-types';
 
@@ -283,6 +283,35 @@ function ScheduleResultsView({
   );
 }
 
+type Metric = ReturnType<typeof versionMetrics>;
+type Detail = DraftDTO & { comparison?: Metric[] };
+
+function VersionComparison({rows}:{rows:Metric[]}) {
+  const [a,b]=rows;
+  const pair = a.wait !== null && b.wait !== null;
+  const fields: [string,(m:Metric)=>string][] = [
+    ['排程起点',m=>formatShanghai(m.start)],
+    ['订单 / 任务',m=>m.count+' 单 / '+m.tasks+' 道'],
+    ['可用质检工位',m=>m.stations || '无'],
+    ...(pair ? [['累计等候质检',(m:Metric)=>Number(m.wait!.toFixed(2))+' 小时'] as [string,(m:Metric)=>string]] : []),
+    ['晚交订单',m=>m.late+' 单'],
+    ['累计晚交',m=>Number(m.hours.toFixed(2))+' 小时'],
+    ['末单完工',m=>formatShanghai(m.end)],
+    ['审核意见',m=>m.opinion],
+  ];
+  return <section className="panel">
+    <h3>同组版本对比 · V{a.version} 与 V{b.version}</h3>
+    <p>按各版保存的输入和任务统计，设备后续变更不影响结果。</p>
+    <div style={{overflowX:'auto'}}><table style={{width:'100%',minWidth:520,tableLayout:'fixed'}}>
+      <thead><tr><th style={{width:'24%'}}>排程指标</th>{rows.map(m=>
+        <th key={m.version}>V{m.version} · {STATUS_LABELS[m.status]}</th>)}</tr></thead>
+      <tbody>{fields.map(([label,value])=><tr key={label}><td>{label}</td>
+        {rows.map(m=><td key={m.version} style={{whiteSpace:'normal',overflowWrap:'anywhere'}}>{value(m)}</td>)}
+      </tr>)}</tbody>
+    </table></div>
+  </section>;
+}
+
 export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) {
   const navItems = useMemo(() => {
     const items: { id: SectionKey; label: string; icon: string }[] = [];
@@ -342,7 +371,6 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
   const [userKeyword, setUserKeyword] = useState('');
 
   // Scheduling state (planner)
-  const [baseline,setBaseline] = useState<ReturnType<typeof resourceSummary>>(null);
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [startAtLocal, setStartAtLocal] = useState<string>(() => toShanghaiInputValue());
   const [candidate, setCandidate] = useState<CandidateDTO | null>(null);
@@ -358,7 +386,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
   const [draftStatusFilter, setDraftStatusFilter] = useState<string>('');
   const [submittedFrom, setSubmittedFrom] = useState('');
   const [submittedTo, setSubmittedTo] = useState('');
-  const [activeDetail, setActiveDetail] = useState<DraftDTO | null>(null);
+  const [activeDetail, setActiveDetail] = useState<Detail | null>(null);
   const [reviewOpinion, setReviewOpinion] = useState('');
 
   const notify = useCallback((msg: string) => {
@@ -470,7 +498,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     setBusy(true);
     setErrorBanner('');
     try {
-      const { data } = await apiJson<DraftDTO>(`/api/drafts/${draftId}`);
+      const { data } = await apiJson<Detail>(`/api/drafts/${draftId}`);
       setActiveDetail(data);
       setReviewOpinion('');
     } catch (err) {
@@ -715,8 +743,6 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
         }),
       });
       if (!matchesSelection(data.input,selectedOrderIds,startAtLocal)) throw new Error('返回结果与所选订单或起始时间不一致，请重新排程');
-      const summary = demo ? resourceSummary(data) : null;
-      if (summary && !summary.backup) setBaseline(summary);
       setCandidate(data);
       setSaveRequestKey(crypto.randomUUID());
       if (warnings?.length) {
@@ -851,6 +877,23 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     );
   }
 
+  async function enableBackup(detail: DraftDTO) {
+    clearAlerts();
+    setBusy(true);
+    try {
+      await apiJson('/api/equipment/Q02',{method:'PUT',body:JSON.stringify({enabled:true,rejectedId:detail.id})});
+      await loadEquipment();
+      handleCopyDraftToSchedule(detail);
+      notify('已启用 Q02 并复制第一版输入。请保持原开工时间，运行排程并保存同组第二版。');
+    } catch (err) {
+      setErrorBanner((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const metrics = demo && activeDetail ? resourceSummary(activeDetail) : null;
+  const firstRound = metrics && !metrics.backup && activeDetail?.version === 1;
   // Derived KPI metrics for scheduling
   const resource = demo && candidate ? resourceSummary(candidate) : null;
   const scheduleMetrics = useMemo(() => {
@@ -1714,12 +1757,12 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                 <>
                   {resource && (
                     <section className="highlight-box">
-                      <h3>法兰订单 · 质检工位对比</h3>
+                      <h3>法兰订单 · 质检工位分配</h3>
                       <div style={{overflowX:'auto'}}>
                         <table style={{width:'100%',whiteSpace:'nowrap'}}>
                           <thead><tr><th>可用工位</th><th>累计等候质检</th><th>晚交订单</th><th>累计晚交</th><th>末单完工</th></tr></thead>
                           <tbody>
-                            {[...(resource.backup && baseline?.key === resource.key ? [baseline] : []),resource].map(row => (
+                            {[resource].map(row => (
                               <tr key={row.stations}>
                                 <td>{row.stations}</td><td>{Number(row.wait.toFixed(2))} 小时</td>
                                 <td>{row.late} 单</td><td>{Number(row.hours.toFixed(2))} 小时</td>
@@ -1730,8 +1773,8 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                         </table>
                       </div>
                       <p>{resource.backup
-                        ? '累计等候质检为各单从上道工序完工到开始质检的等待时间之和。'
-                        : '在设备管理中启用备用质检工位 Q02 并保存，返回此页直接点“运行排程”。保持订单、交期和开工时间不变。'}</p>
+                        ? '请保存同组新版本并提交审核。通过后，可在历史审核中查看两版指标。'
+                        : '请先保存第一版并提交审核。负责人驳回后，再启用备用质检工位 Q02 并同组重排。'}</p>
                     </section>
                   )}
                   <ScheduleResultsView
@@ -1922,7 +1965,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                                 className="text-button"
                                 onClick={() => void openDraftDetail(d.id)}
                               >
-                                {section === 'pending' ? '进入审核 →' : '查看详情'}
+                                {section === 'pending' ? '进入审核 →' : section === 'history' ? '详情与版本对比' : '查看详情'}
                               </button>
                             </td>
                           </tr>
@@ -1983,6 +2026,16 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                     </article>
                   </section>
 
+                  {activeDetail.comparison && <VersionComparison rows={activeDetail.comparison}/>}
+                  {metrics && <section className="highlight-box">
+                    <h3>质检资源 · {metrics.stations}</h3>
+                    <p>累计等候质检 {Number(metrics.wait.toFixed(2))} 小时，{metrics.late} 单晚交，累计晚交 {Number(metrics.hours.toFixed(2))} 小时。</p>
+                    {firstRound && activeDetail.status==='PENDING' && <p>请核对质检排队情况。若需增开备用工位，请先填写意见并驳回重编。</p>}
+                    {firstRound && activeDetail.status==='REJECTED' && viewer.role==='admin' && !activeDetail.comparison &&
+                      <button type="button" className="primary-button" disabled={busy} onClick={()=>void enableBackup(activeDetail)}>
+                        启用 Q02 并复制第一版输入
+                      </button>}
+                  </section>}
                   <section className="panel">
                     <div className="panel-head">
                       <div>
@@ -2049,6 +2102,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                         <button
                           type="button"
                           className="secondary-button"
+                          disabled={!!firstRound && !activeDetail.comparison && !('REJECTED' === activeDetail.status && viewer.role !== 'admin')}
                           onClick={() => handleCopyDraftToSchedule(activeDetail)}
                         >
                           复制输入并重新排程
@@ -2072,6 +2126,12 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                         通过前系统将复核当前关键基础数据（交期、工序与候选设备）；若关键数据已变化将阻止通过，您仍可填写原因后选择驳回。
                       </p>
                       <div className="field-group">
+                        {metrics && <button type="button" className="text-button" disabled={busy}
+                          onClick={()=>setReviewOpinion(metrics.backup
+                            ? '已核实备用质检工位可用，本版晚交 '+metrics.late+' 单。'
+                            : '质检排队导致 '+metrics.late+' 单晚交，累计晚交 '+metrics.hours+' 小时。请启用备用质检工位 Q02，保持原开工时间重新排程。')}>
+                          {metrics.backup ? '填入复核意见' : '填入驳回建议'}
+                        </button>}
                         <label htmlFor="review-opinion">审核意见（必填，1—1000字）</label>
                         <textarea
                           id="review-opinion"

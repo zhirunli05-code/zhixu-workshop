@@ -130,20 +130,58 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   const orderIds=['FL-501','FL-502','FL-503','FL-504'];
   const due=(await (await call(a,'orders/FL-501')).json()).data.due;
   const startAt=toShanghaiInputValue(due).slice(0,10)+'T08:00:00+08:00';
+  let candidateId="";
   const run=async(cookie:string)=>{
     const result=await (await call(cookie,'scheduling/run',{orderIds,startAt})).json();
     assert.equal(result.data.tasks.length,12);
+    candidateId=result.data.candidateId;
     const summary=resourceSummary(result.data)!;
     return {...summary,end:toShanghaiInputValue(new Date(summary.end).toISOString()).slice(11,16)};
   };
   const first=await run(a);
   assert.deepEqual(first,{key:first.key,backup:false,stations:'Q01',wait:10,late:3,hours:8,end:'20:00'});
-  const updated=await localFetch(base+'/api/equipment/Q02',{method:'PUT',
+  const save=async(groupId?:string)=>{
+    const r=await call(a,'drafts',{name:'法兰质检排程',groupId,candidateId,requestKey:crypto.randomUUID()});
+    const payload=await r.json();
+    assert.equal(r.status,201,JSON.stringify(payload.message));
+    return payload.data;
+  };
+  const enable=(rejectedId?:string)=>localFetch(base+'/api/equipment/Q02',{method:'PUT',
     headers:{cookie:a,origin:base,'content-type':'application/json'},
-    body:JSON.stringify({name:'备用质检工位',type:'quality',enabled:true})});
+    body:JSON.stringify({name:'备用质检工位',type:'quality',enabled:true,rejectedId})});
+  assert.equal((await enable()).status,409);
+  const v1=await save();
+  assert.equal(v1.version,1);
+  const p1='drafts/'+v1.id;
+  assert.equal((await call(a,p1+'/submit',{})).status,200);
+  assert.equal((await enable(v1.id)).status,409);
+  assert.equal((await call(a,p1+'/review',{decision:'REJECTED',opinion:'请启用备用工位'})).status,200);
+  assert.equal((await enable(pendingId)).status,409);
+  const updated=await enable(v1.id);
   assert.equal(updated.status,200,await updated.text());
   const second=await run(a);
   assert.deepEqual(second,{key:first.key,backup:true,stations:'Q01、Q02',wait:2,late:0,hours:0,end:'16:00'});
+  const v2=await save(v1.groupId);
+  assert.equal(v2.version,2);
+  assert.equal(v2.groupId,v1.groupId);
+  const p2='drafts/'+v2.id;
+  assert.equal((await call(a,p2+'/submit',{})).status,200);
+  assert.equal((await (await call(a,p1)).json()).data.comparison,undefined);
+  assert.equal((await call(a,p2+'/review',{decision:'APPROVED',opinion:'同意执行'})).status,200);
+  for(const path of [p1,p2]){
+    const saved=(await (await call(a,path)).json()).data.comparison;
+    assert.equal(saved.length,2);
+    for(const [i,row] of saved.entries()){
+      const expected=[first,second][i];
+      assert.equal(row.version,i+1);
+      assert.equal(row.status,i?'APPROVED':'REJECTED');
+      assert.equal(row.stations,expected.stations);
+      assert.equal(row.wait,expected.wait);
+      assert.equal(row.late,expected.late);
+      assert.equal(row.hours,expected.hours);
+      assert.equal(toShanghaiInputValue(new Date(row.end).toISOString()).slice(11,16),expected.end);
+    }
+  }
   console.log('质检对照 08:00', [first,second].map(r=>[r.stations,r.wait,r.late,r.hours,r.end]));
   const decision=await call(a,'drafts/'+pendingId+'/review',{decision:'APPROVED',opinion:'已核对'});
   assert.equal(decision.status,409);
