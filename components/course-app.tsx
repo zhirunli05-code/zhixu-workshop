@@ -1,5 +1,7 @@
 'use client';
 
+import { typeCode, typeLabel, typeName } from '@/lib/equipment-types';
+
 import { collectOrders, copySelection, matchesSelection, shanghaiInputToIso, toShanghaiInputValue } from '@/lib/selection';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
@@ -326,6 +328,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
 
   // Equipment state
   const [equipment, setEquipment] = useState<EquipmentDTO[]>([]);
+  const [eqStats, setEqStats] = useState({ total: 0, enabled: 0, disabled: 0 });
   const [equipmentTypes, setEquipmentTypes] = useState<string[]>([]);
   const [eqTotal, setEqTotal] = useState(0);
   const [eqKeyword, setEqKeyword] = useState('');
@@ -397,11 +400,13 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       const { data } = await apiJson<{
         items: EquipmentDTO[];
         equipmentTypes: string[];
+        stats: typeof eqStats;
         total: number;
       }>(`/api/equipment?${qs}`);
       setEqPage(page);
       setEquipment(data.items);
       setEquipmentTypes(data.equipmentTypes);
+      setEqStats(data.stats);
       setEqTotal(data.total);
     },
     [viewer.role, eqKeyword, eqTypeFilter, eqEnabledFilter]
@@ -571,7 +576,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
           ...(row.id ? { id: row.id } : {}),
           sequence: Number(row.sequence),
           name: row.name,
-          type: row.type,
+          type: typeCode(row.type, equipmentTypes),
           hours: row.hours,
         })),
       };
@@ -613,7 +618,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
       const payload = {
         code: String(f.get('code') ?? ''),
         name: String(f.get('name') ?? ''),
-        type: String(f.get('type') ?? ''),
+        type: typeCode(String(f.get('type') ?? ''), equipmentTypes),
         enabled: f.get('enabled') === 'on',
       };
       if (editingEq) {
@@ -858,11 +863,6 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     () => orders.reduce((sum, o) => sum + o.operations.length, 0),
     [orders]
   );
-  const enabledEquipmentCount = useMemo(
-    () => equipment.filter((e) => e.enabled).length,
-    [equipment]
-  );
-
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -998,7 +998,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                   <span className="good">已配置至少一道有效工序</span>
                 </article>
                 <article className="kpi-card">
-                  <p>系统规范设备类型</p>
+                  <p>系统设备类型数</p>
                   <strong>{equipmentTypes.length}</strong>
                   <span>由管理员统一维护</span>
                 </article>
@@ -1149,7 +1149,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                                 <option value="">选择设备类型</option>
                                 {typeOptions.map((tp) => (
                                   <option key={tp} value={tp}>
-                                    {tp}
+                                    {typeLabel(tp, equipmentTypes)}
                                   </option>
                                 ))}
                               </select>
@@ -1157,8 +1157,8 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                               <input
                                 required
                                 maxLength={40}
-                                aria-label="所需设备类型代码"
-                                placeholder="设备类型代码"
+                                aria-label="所需设备类型"
+                                placeholder="设备类型"
                                 className="field-input mono"
                                 value={row.type}
                                 onChange={(e) =>
@@ -1252,7 +1252,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                               ? o.operations
                                   .map(
                                     (p) =>
-                                      `${p.sequence}.${p.name}(${p.type}/${formatHoursCompact(p.hours)}h)`
+                                      `${p.sequence}.${p.name}(${typeName(p.type)}/${formatHoursCompact(p.hours)}h)`
                                   )
                                   .join(' → ')
                               : '尚未配置工序'}
@@ -1306,7 +1306,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                   <h2>{viewer.role === 'admin' ? '设备台账管理' : '设备资源只读查询'}</h2>
                   <p>
                     {viewer.role === 'admin'
-                      ? '维护车间设备编号、规范类型代码与启用状态；停用设备将退出后续新排程候选池，历史记录保持只读。'
+                      ? '维护车间设备编号、设备类型与启用状态；停用设备将退出后续新排程候选池，历史记录保持只读。'
                       : '计划员可按编号、名称、设备类型和状态筛选查看车间设备资源，不可修改设备台账。'}
                   </p>
                 </div>
@@ -1315,21 +1315,21 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
               <section className="kpi-grid">
                 <article className="kpi-card">
                   <p>设备总数</p>
-                  <strong>{eqTotal}</strong>
+                  <strong>{eqStats.total}</strong>
                   <span>单车间在册设备</span>
                 </article>
                 <article className="kpi-card">
-                  <p>本页已启用设备</p>
-                  <strong>{enabledEquipmentCount}</strong>
+                  <p>已启用设备</p>
+                  <strong>{eqStats.enabled}</strong>
                   <span className="good">可参与新排程候选池</span>
                 </article>
                 <article className="kpi-card">
-                  <p>本页已停用设备</p>
-                  <strong>{equipment.length - enabledEquipmentCount}</strong>
+                  <p>已停用设备</p>
+                  <strong>{eqStats.disabled}</strong>
                   <span>仅保留历史任务引用</span>
                 </article>
                 <article className="kpi-card">
-                  <p>规范设备类型</p>
+                  <p>设备类型数</p>
                   <strong>{equipmentTypes.length}</strong>
                   <span>供工序配置下拉匹配</span>
                 </article>
@@ -1380,7 +1380,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                         />
                       </div>
                       <div className="field-group">
-                        <label htmlFor="eq-type">规范设备类型代码（可复用或新建）</label>
+                        <label htmlFor="eq-type">设备类型（可复用或新建）</label>
                         <input
                           id="eq-type"
                           name="type"
@@ -1388,12 +1388,12 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                           className="field-input mono"
                           required
                           maxLength={40}
-                          defaultValue={editingEq?.type ?? ''}
-                          placeholder="如 CNC-MILL"
+                          defaultValue={editingEq ? typeLabel(editingEq.type, equipmentTypes) : ''}
+                          placeholder="如 数控车床"
                         />
                         <datalist id="equipment-type-suggestions">
                           {equipmentTypes.map((tp) => (
-                            <option key={tp} value={tp} />
+                            <option key={tp} value={typeLabel(tp, equipmentTypes)} />
                           ))}
                         </datalist>
                       </div>
@@ -1439,7 +1439,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                       <option value="">全部设备类型</option>
                       {equipmentTypes.map((tp) => (
                         <option key={tp} value={tp}>
-                          {tp}
+                          {typeLabel(tp, equipmentTypes)}
                         </option>
                       ))}
                     </select>
@@ -1472,7 +1472,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                       <tr>
                         <th>设备编号</th>
                         <th>设备名称</th>
-                        <th>规范类型代码</th>
+                        <th>设备类型</th>
                         <th>状态</th>
                         {viewer.role === 'admin' ? <th>操作</th> : null}
                       </tr>
@@ -1484,7 +1484,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                             <b>{eq.code}</b>
                           </td>
                           <td>{eq.name}</td>
-                          <td className="mono">{eq.type}</td>
+                          <td className="mono">{typeLabel(eq.type, equipmentTypes)}</td>
                           <td>
                             <span className={`status-badge ${eq.enabled ? 'ENABLED' : 'DISABLED'}`}>
                               {eq.enabled ? '已启用' : '已停用'}
@@ -1967,7 +1967,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                             {o.operations
                               .map(
                                 (p) =>
-                                  `${p.sequence}. ${p.name} [${p.type} / ${formatHoursCompact(p.hours)}h]`
+                                  `${p.sequence}. ${p.name} [${typeName(p.type)} / ${formatHoursCompact(p.hours)}h]`
                               )
                               .join('；')}
                           </div>
@@ -1975,7 +1975,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                         <p style={{ marginBottom: 0 }}>
                           <strong>候选启用设备集合：</strong>
                           {activeDetail.input.equipment
-                            .map((e) => `${e.code} ${e.name}(${e.type})`)
+                            .map((e) => `${e.code} ${e.name}(${typeName(e.type)})`)
                             .join('；')}
                         </p>
                       </div>

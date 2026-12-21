@@ -1,3 +1,4 @@
+import { typeName } from '@/lib/equipment-types';
 import { withPlanningLock, withWorkspace } from '@/lib/workspace';
 import { ensureSchema } from '@/lib/db';
 import {
@@ -7,7 +8,7 @@ import {
   ok,
   parsePagination,
   requireAuth,
-  requireBizCode,
+  requireEquipmentType, requireBizCode,
   requireText,
 } from '@/lib/http';
 import type { EquipmentDTO } from '@/lib/scheduling';
@@ -27,24 +28,30 @@ export async function GET(req: Request) {
     const conditions: string[] = [];
     const params: unknown[] = [];
 
-    if (keyword) {
-      params.push(`%${keyword}%`);
-      const idx = params.length;
-      conditions.push(`(lower(equipment_code) LIKE $${idx} OR lower(equipment_name) LIKE $${idx} OR lower(equipment_type) LIKE $${idx})`);
-    }
-    if (typeFilter) {
-      params.push(typeFilter);
-      conditions.push(`equipment_type = $${params.length}`);
-    }
-    if (enabledFilter === 'true' || enabledFilter === 'false') {
-      params.push(enabledFilter === 'true');
-      conditions.push(`enabled = $${params.length}`);
-    }
-
-    const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     return await withWorkspace(async pool => {
+      const groups = await pool.query(`SELECT equipment_type, count(*)::int AS total,
+        count(*) FILTER (WHERE enabled)::int AS enabled
+        FROM course_equipment GROUP BY equipment_type ORDER BY equipment_type`);
+      const equipmentTypes = groups.rows.map(r => String(r.equipment_type));
+      const total = groups.rows.reduce((n,r) => n + Number(r.total), 0);
+      const enabled = groups.rows.reduce((n,r) => n + Number(r.enabled), 0);
+      if (keyword) {
+        params.push(`%${keyword}%`);
+        const idx = params.length;
+        params.push(equipmentTypes.filter(t => typeName(t).toLowerCase().includes(keyword)));
+        conditions.push(`(lower(equipment_code) LIKE $${idx} OR lower(equipment_name) LIKE $${idx} OR lower(equipment_type) LIKE $${idx} OR equipment_type = ANY($${params.length}::text[]))`);
+      }
+      if (typeFilter) {
+        params.push(typeFilter);
+        conditions.push(`equipment_type = $${params.length}`);
+      }
+      if (enabledFilter === 'true' || enabledFilter === 'false') {
+        params.push(enabledFilter === 'true');
+        conditions.push(`enabled = $${params.length}`);
+      }
 
-      const [countRes, listRes, typesRes] = await Promise.all([
+      const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const [countRes, listRes] = await Promise.all([
         pool.query(`SELECT count(*)::int AS total FROM course_equipment ${whereClause}`, params),
         pool.query(
           `SELECT equipment_id, equipment_code, equipment_name, equipment_type, enabled
@@ -53,7 +60,6 @@ export async function GET(req: Request) {
            LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
           [...params, pageSize, offset]
         ),
-        pool.query(`SELECT DISTINCT equipment_type FROM course_equipment ORDER BY equipment_type ASC`),
       ]);
 
       const items: EquipmentDTO[] = listRes.rows.map((r) => ({
@@ -66,7 +72,8 @@ export async function GET(req: Request) {
 
       return ok({
         items,
-        equipmentTypes: typesRes.rows.map((r) => r.equipment_type as string),
+        equipmentTypes,
+        stats: { total, enabled, disabled: total - enabled },
         page,
         pageSize,
         total: Number(countRes.rows[0].total),
@@ -85,7 +92,7 @@ export async function POST(req: Request) {
 
     const code = requireBizCode(body.code, 'code', '设备编号');
     const name = requireText(body.name, 'name', '设备名称', 1, 100);
-    const type = requireBizCode(body.type, 'type', '设备类型代码');
+    const type = requireEquipmentType(body.type, 'type', '设备类型');
     const enabled = body.enabled !== false;
 
     const created = await withPlanningLock(async (client) => {

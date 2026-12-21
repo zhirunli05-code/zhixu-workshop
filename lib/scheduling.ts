@@ -1,3 +1,5 @@
+import { typeName } from './equipment-types';
+
 export type Role = 'admin' | 'planner' | 'production_manager';
 export type DraftStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED';
 export type ReviewDecision = 'APPROVED' | 'REJECTED';
@@ -326,8 +328,8 @@ export function validateInput(input: SchedulingInput): void {
       const candidates = enabledByType.get(op.type) ?? [];
       if (!candidates.length) {
         throw new SchedulingValidationError(
-          `订单 ${o.code} 的工序“${op.name}”所需设备类型 ${op.type} 没有可用启用设备`,
-          { equipment: `缺少类型为 ${op.type} 的启用设备` }
+          `订单 ${o.code} 的工序“${op.name}”所需设备类型 ${typeName(op.type)} 没有可用启用设备`,
+          { equipment: `缺少类型为 ${typeName(op.type)} 的启用设备` }
         );
       }
     }
@@ -378,7 +380,7 @@ export function validateTasks(input: SchedulingInput, tasks: TaskDTO[]): void {
     }
     if (eq.type !== entry.op.type) {
       throw new SchedulingValidationError(
-        `工序“${entry.op.name}”要求设备类型 ${entry.op.type}，与设备 ${eq.code}（${eq.type}）不匹配`
+        `工序“${entry.op.name}”要求设备类型 ${typeName(entry.op.type)}，与设备 ${eq.code}（${typeName(eq.type)}）不匹配`
       );
     }
     const expectedMs = durationHoursToMillis(entry.op.hours);
@@ -506,7 +508,7 @@ export function computeSchedule(input: SchedulingInput): {
 
       const best = choices[0];
       if (!best) {
-        throw new SchedulingValidationError(`工序“${op.name}”缺少类型为 ${op.type} 的启用设备`);
+        throw new SchedulingValidationError(`工序“${op.name}”缺少类型为 ${typeName(op.type)} 的启用设备`);
       }
 
       orderReady = best.end;

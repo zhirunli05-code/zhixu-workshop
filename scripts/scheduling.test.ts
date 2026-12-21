@@ -84,3 +84,11 @@ test('排程选择可跨 100 条分页取全订单，重复页须提示重新加
   assert.deepEqual(all,rows);
   await assert.rejects(collectOrders(async()=>({items:rows.slice(0,100),total:201})),/重新加载/);
 });
+
+test('设备类型中文显示与原代码双向匹配', async()=>{
+  const { typeName, typeCode } = await import('../lib/equipment-types');
+  const types=['lathe','mill','five_axis','assembly','quality','grinder','CUT','激光切割机'];
+  const labels=['数控车床','铣床','五轴加工中心','装配工位','质检工位','磨床','切削设备','激光切割机'];
+  assert.deepEqual(types.map(typeName),labels);
+  assert.deepEqual(labels.map(label=>typeCode(label,types)),types);
+});

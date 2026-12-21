@@ -108,6 +108,20 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   assert.equal((await call(a,path+'/submit',{})).status,200);
   assert.equal((await call(a,path+'/review',{decision:'APPROVED',opinion:'通过'})).status,200);
   assert.equal((await (await call(a,path)).json()).data.status,'APPROVED');
+  const beforeStats=(await (await call(a,'equipment')).json()).data.stats;
+  for (const [code,type,enabled] of [['FIVE-1','five_axis',true],['FIVE-2','five_axis',false],['NEW-1','激光切割机',false]]) {
+    assert.equal((await call(a,'equipment',{code,type,enabled,name:'设备'})).status,201);
+  }
+  const globalStats={total:beforeStats.total+3,enabled:beforeStats.enabled+1,disabled:beforeStats.disabled+2};
+  for (const query of ['keyword=五轴&pageSize=1&page=2','enabled=false','type=five_axis','keyword=未命中']) {
+    const page=(await (await call(a,'equipment?'+query)).json()).data;
+    assert.deepEqual(page.stats,globalStats);
+    if(query.startsWith('keyword=五轴')){
+      assert.equal(page.total,2);
+      assert.equal(page.items.length,1);
+      assert.equal(page.items[0].type,'five_axis');
+    }
+  }
   const b=await login();
   assert.equal((await call(b,path)).status,404);
   assert.equal(await count(b),0);

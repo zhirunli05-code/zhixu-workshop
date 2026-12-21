@@ -1,5 +1,5 @@
 import { withPlanningLock } from '@/lib/workspace';
-import { ApiError, assertSameOrigin, handleError, ok, requireAuth, requireBizCode, requireText } from '@/lib/http';
+import { ApiError, assertSameOrigin, handleError, ok, requireAuth, requireEquipmentType, requireText } from '@/lib/http';
 import type { EquipmentDTO } from '@/lib/scheduling';
 
 export const runtime = 'nodejs';
@@ -15,7 +15,7 @@ export async function PUT(
     const body = await req.json();
 
     const name = requireText(body.name, 'name', '设备名称', 1, 100);
-    const type = requireBizCode(body.type, 'type', '设备类型代码');
+    const type = requireEquipmentType(body.type, 'type', '设备类型');
     const enabled = body.enabled !== false;
 
     const updated = await withPlanningLock(async (client) => {

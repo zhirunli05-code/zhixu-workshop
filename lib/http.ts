@@ -129,6 +129,14 @@ export function requireText(
   return s;
 }
 
+export function requireEquipmentType(val: unknown, field: string, label: string): string {
+  const s = requireText(val, field, label, 1, 40);
+  if (!/^[A-Za-z0-9_一-龥-]+$/.test(s)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', label + '仅允许中文、字母、数字、下划线或连字符');
+  }
+  return s;
+}
+
 export function requireBizCode(val: unknown, field: string, label: string): string {
   const s = requireText(val, field, label, 1, 40);
   if (!/^[A-Za-z0-9-]+$/.test(s)) {
@@ -198,7 +206,7 @@ export function validateIncomingOperations(rawOps: unknown): Array<{
     seenSeq.add(seq);
 
     const name = requireText(item?.name, `operations.${idx}.name`, `第 ${idx + 1} 道工序名称`, 1, 100);
-    const type = requireBizCode(item?.type, `operations.${idx}.type`, `第 ${idx + 1} 道工序设备类型`);
+    const type = requireEquipmentType(item?.type, `operations.${idx}.type`, `第 ${idx + 1} 道工序设备类型`);
     const hours = normalizeDurationHours(item?.hours as string | number);
     const id = typeof item?.id === 'string' && item.id.trim() ? item.id.trim() : undefined;
     if (id) {
