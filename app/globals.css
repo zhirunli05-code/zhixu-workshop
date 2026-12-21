@@ -400,15 +400,14 @@ textarea:focus-visible {
 }
 
 .login-hero-title {
-  z-index: 4;
-  gap: 28px;
+  z-index: 2;
 }
 
 .login-hero-title h1,
 .login-hero-reveal-copy h1 {
   margin: 0;
   max-width: 96vw;
-  font-size: clamp(2.2rem, 6.8vw, 6.5rem);
+  font-size: min(8.8vw, clamp(2.2rem, 6.8vw, 6.5rem));
   font-weight: 900;
   line-height: 0.95;
 }
@@ -432,48 +431,21 @@ textarea:focus-visible {
   color: var(--login-ink);
 }
 
-.login-hero-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 13px 26px;
-  border: 1px solid var(--login-ink);
-  border-radius: 2px;
-  background: var(--login-ink);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease;
-}
-
-.login-hero-cta:hover {
-  background: var(--login-orange);
-  border-color: var(--login-orange);
-  color: var(--login-ink);
-  transform: translateY(-2px);
-}
-
 .login-hero-reveal {
   z-index: 3;
   color: var(--login-paper);
   background: #101310;
-  opacity: 0;
   pointer-events: none;
-  -webkit-mask-image: radial-gradient(circle 220px at var(--lens-x) var(--lens-y), #000 0, #000 72%, transparent 100%);
-  mask-image: radial-gradient(circle 220px at var(--lens-x) var(--lens-y), #000 0, #000 72%, transparent 100%);
-  transition: none;
-  will-change: mask-image, -webkit-mask-image;
+  visibility: hidden;
+  clip-path: circle(min(220px, 30vw) at var(--lens-x) var(--lens-y));
 }
 
 .login-hero.is-pointer-active .login-hero-reveal {
-  opacity: 1;
-  transition: opacity 0.12s ease;
+  visibility: visible;
 }
 
 .login-hero-reveal-copy h1 {
   color: var(--login-paper);
-  letter-spacing: 0.065em;
 }
 
 .login-features {

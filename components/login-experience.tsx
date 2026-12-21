@@ -164,7 +164,13 @@ export function LoginExperience({ databaseConnected }: { databaseConnected: bool
   const text = copy[locale];
 
   useEffect(() => {
+    window.addEventListener('blur', resetPointer);
+    window.addEventListener('scroll', resetPointer, { passive: true });
+    window.addEventListener('resize', resetPointer);
     return () => {
+      window.removeEventListener('blur', resetPointer);
+      window.removeEventListener('scroll', resetPointer);
+      window.removeEventListener('resize', resetPointer);
       if (pointerFrameRef.current !== null) cancelAnimationFrame(pointerFrameRef.current);
     };
   }, []);
@@ -191,11 +197,11 @@ export function LoginExperience({ databaseConnected }: { databaseConnected: bool
     if (!node) return;
     node.style.setProperty('--lens-x', `${pendingPointerRef.current.x}px`);
     node.style.setProperty('--lens-y', `${pendingPointerRef.current.y}px`);
+    node.classList.add('is-pointer-active');
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLElement>) {
     if (event.pointerType === 'touch') return;
-    event.currentTarget.classList.add('is-pointer-active');
     const rect = event.currentTarget.getBoundingClientRect();
     pendingPointerRef.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     if (pointerFrameRef.current === null) {
@@ -323,6 +329,7 @@ export function LoginExperience({ databaseConnected }: { databaseConnected: bool
         className="login-hero"
         onPointerMove={handlePointerMove}
         onPointerLeave={resetPointer}
+        onPointerCancel={resetPointer}
       >
         <div className="login-hero-base" aria-hidden="true">
           <div className="login-word-pattern">
@@ -337,13 +344,6 @@ export function LoginExperience({ databaseConnected }: { databaseConnected: bool
             <span>我是</span>
             <span>zhixu</span>
           </h1>
-          <button
-            type="button"
-            className="login-hero-cta"
-            onClick={() => setDrawerOpen(true)}
-          >
-            {text.workspace} <span aria-hidden="true">→</span>
-          </button>
         </div>
         <div className="login-hero-reveal" aria-hidden="true">
           <div className="blueprint-grid" />
