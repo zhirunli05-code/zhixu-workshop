@@ -1,4 +1,5 @@
-import { loadDraftDetail, readSchedulingInput, withPlanningLock } from '@/lib/db';
+import { withPlanningLock } from '@/lib/workspace';
+import { loadDraftDetail, readSchedulingInput } from '@/lib/db';
 import { ApiError, assertSameOrigin, handleError, ok, requireAuth } from '@/lib/http';
 import { compareInputChanges, validateTasks } from '@/lib/scheduling';
 

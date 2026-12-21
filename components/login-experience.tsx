@@ -233,6 +233,7 @@ export function LoginExperience({ databaseConnected }: { databaseConnected: bool
         body: JSON.stringify({
           username: form.get('username'),
           password: form.get('password'),
+          demo: form.has('demo'),
         }),
       });
       const result = (await response.json()) as { message?: string };
@@ -462,6 +463,10 @@ export function LoginExperience({ databaseConnected }: { databaseConnected: bool
                     {showPassword ? text.hide : text.show}
                   </button>
                 </div>
+              </label>
+              <label style={{display:'flex',alignItems:'center',gap:8,fontSize:13}}>
+                <input type="checkbox" name="demo" defaultChecked style={{width:16,height:16,margin:0}} />
+                {locale === 'zh' ? '演示模式（退出后复原，取消勾选将永久保存）' : 'Demo mode · resets on logout. Uncheck to save permanently.'}
               </label>
               <p className="login-security-note">
                 <i />

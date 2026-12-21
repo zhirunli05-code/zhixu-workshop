@@ -1,4 +1,5 @@
-import { readSchedulingInput, withPlanningLock } from '@/lib/db';
+import { withPlanningLock } from '@/lib/workspace';
+import { readSchedulingInput } from '@/lib/db';
 import { ApiError, assertSameOrigin, handleError, ok, requireAuth } from '@/lib/http';
 import { computeSchedule, parseIsoTimestamp, type CandidateDTO } from '@/lib/scheduling';
 

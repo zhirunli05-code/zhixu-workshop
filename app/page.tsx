@@ -12,5 +12,5 @@ export default async function HomePage() {
   if (!viewer) {
     redirect('/login');
   }
-  return <CourseApp viewer={viewer} />;
+  return <CourseApp viewer={viewer} demo={token.startsWith('demo.')} />;
 }

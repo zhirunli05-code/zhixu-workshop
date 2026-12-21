@@ -1,4 +1,4 @@
-import { withTransaction } from '@/lib/db';
+import { withWorkspace } from '@/lib/workspace';
 import { ApiError, assertSameOrigin, handleError, ok, requireAuth } from '@/lib/http';
 import type { Role } from '@/lib/scheduling';
 
@@ -23,7 +23,7 @@ export async function PATCH(
       throw new ApiError(400, 'FORBIDDEN_OPERATION', '不能停用当前登录的管理员账号');
     }
 
-    const updated = await withTransaction(async (client) => {
+    const updated = await withWorkspace(async (client) => {
       const check = await client.query(
         `SELECT id, username, name, role, enabled FROM course_users WHERE id = $1 FOR UPDATE`,
         [id]

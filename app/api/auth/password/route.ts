@@ -5,6 +5,7 @@ import {
   ApiError,
   assertSameOrigin,
   handleError,
+  getSessionToken,
   requireAuth,
   requirePassword,
   SESSION_COOKIE,
@@ -16,6 +17,7 @@ export async function PUT(req: Request) {
   try {
     assertSameOrigin(req);
     const user = await requireAuth();
+    if ((await getSessionToken()).startsWith('demo.')) throw new ApiError(403,'DEMO','演示中不可修改登录密码');
     const body = await req.json();
     const oldPassword = String(body.oldPassword ?? '');
     if (!oldPassword) {

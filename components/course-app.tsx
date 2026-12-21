@@ -280,7 +280,7 @@ function ScheduleResultsView({
   );
 }
 
-export function CourseApp({ viewer }: { viewer: UserDTO }) {
+export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) {
   const navItems = useMemo(() => {
     const items: { id: SectionKey; label: string; icon: string }[] = [];
     if (viewer.role === 'admin') {
@@ -520,7 +520,13 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
 
   // Handlers
   async function handleLogout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
+    try {
+      const res = await fetch('/api/auth/logout', { method: 'POST' });
+      if (!res.ok) throw new Error();
+    } catch {
+      setErrorBanner('退出未完成，请检查网络后重试');
+      return;
+    }
     window.location.href = '/login';
   }
 
@@ -899,7 +905,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
       <section className="workspace">
         <header className="topbar">
           <div className="product-title">
-            <p className="eyebrow">ORDER COORDINATION &amp; PRODUCTION SCHEDULING</p>
+            <p className="eyebrow">{demo ? '演示模式 · 退出后复原' : '正式模式 · 修改永久保存'}</p>
             <h1>智序工坊 · 订单协同与生产排程信息系统</h1>
           </div>
           <div className="top-actions">
@@ -907,7 +913,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
               <i />
               单车间运行正常
             </span>
-            <button
+            {!demo && <button
               type="button"
               className="ghost-button"
               onClick={() => {
@@ -916,7 +922,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
               }}
             >
               修改密码
-            </button>
+            </button>}
             <button
               type="button"
               className="user-menu"
@@ -928,7 +934,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
               </span>
               <span>
                 <b>{viewer.name}</b>
-                <small>{ROLE_LABELS[viewer.role]} · 退出登录</small>
+                <small>{ROLE_LABELS[viewer.role]} · {demo ? '退出复原' : '退出登录'}</small>
               </span>
             </button>
           </div>

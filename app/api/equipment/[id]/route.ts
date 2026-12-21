@@ -1,4 +1,4 @@
-import { withPlanningLock } from '@/lib/db';
+import { withPlanningLock } from '@/lib/workspace';
 import { ApiError, assertSameOrigin, handleError, ok, requireAuth, requireBizCode, requireText } from '@/lib/http';
 import type { EquipmentDTO } from '@/lib/scheduling';
 

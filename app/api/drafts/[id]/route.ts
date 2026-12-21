@@ -1,4 +1,5 @@
-import { loadDraftDetail, withTransaction } from '@/lib/db';
+import { withWorkspace } from '@/lib/workspace';
+import { loadDraftDetail } from '@/lib/db';
 import { ApiError, handleError, ok, requireAuth } from '@/lib/http';
 
 export const runtime = 'nodejs';
@@ -11,7 +12,7 @@ export async function GET(
     const user = await requireAuth(['admin', 'planner', 'production_manager']);
     const { id } = await context.params;
 
-    const detail = await withTransaction(async (client) => loadDraftDetail(client, id));
+    const detail = await withWorkspace(async (client) => loadDraftDetail(client, id));
     if (!detail) {
       throw new ApiError(404, 'NOT_FOUND', '草案版本不存在');
     }

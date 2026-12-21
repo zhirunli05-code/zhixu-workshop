@@ -1,5 +1,6 @@
+import { withWorkspace } from '@/lib/workspace';
 import { hash } from 'bcryptjs';
-import { ensureSchema, getPool } from '@/lib/db';
+import { ensureSchema } from '@/lib/db';
 import {
   ApiError,
   assertSameOrigin,
@@ -23,39 +24,40 @@ export async function GET(req: Request) {
     const keyword = (new URL(req.url).searchParams.get('keyword') ?? '').trim().toLowerCase();
     const like = `%${keyword}%`;
 
-    const pool = getPool();
-    const whereClause = keyword
-      ? `WHERE lower(username) LIKE $1 OR lower(name) LIKE $1`
-      : '';
-    const countParams = keyword ? [like] : [];
-    const listParams = keyword ? [like, pageSize, offset] : [pageSize, offset];
+    return await withWorkspace(async pool => {
+      const whereClause = keyword
+        ? `WHERE lower(username) LIKE $1 OR lower(name) LIKE $1`
+        : '';
+      const countParams = keyword ? [like] : [];
+      const listParams = keyword ? [like, pageSize, offset] : [pageSize, offset];
 
-    const [countRes, listRes] = await Promise.all([
-      pool.query(`SELECT count(*)::int AS total FROM course_users ${whereClause}`, countParams),
-      pool.query(
-        `SELECT id, username, name, role, enabled, locked_until, created_at
-         FROM course_users ${whereClause}
-         ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'planner' THEN 1 ELSE 2 END, username ASC
-         LIMIT $${keyword ? 2 : 1} OFFSET $${keyword ? 3 : 2}`,
-        listParams
-      ),
-    ]);
+      const [countRes, listRes] = await Promise.all([
+        pool.query(`SELECT count(*)::int AS total FROM course_users ${whereClause}`, countParams),
+        pool.query(
+          `SELECT id, username, name, role, enabled, locked_until, created_at
+           FROM course_users ${whereClause}
+           ORDER BY CASE role WHEN 'admin' THEN 0 WHEN 'planner' THEN 1 ELSE 2 END, username ASC
+           LIMIT $${keyword ? 2 : 1} OFFSET $${keyword ? 3 : 2}`,
+          listParams
+        ),
+      ]);
 
-    const items: UserDTO[] = listRes.rows.map((r) => ({
-      id: r.id,
-      username: r.username,
-      name: r.name,
-      role: r.role as Role,
-      enabled: Boolean(r.enabled),
-      lockedUntil: r.locked_until ? new Date(r.locked_until).toISOString() : null,
-      createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
-    }));
+      const items: UserDTO[] = listRes.rows.map((r) => ({
+        id: r.id,
+        username: r.username,
+        name: r.name,
+        role: r.role as Role,
+        enabled: Boolean(r.enabled),
+        lockedUntil: r.locked_until ? new Date(r.locked_until).toISOString() : null,
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
+      }));
 
-    return ok({
-      items,
-      page,
-      pageSize,
-      total: Number(countRes.rows[0].total),
+      return ok({
+        items,
+        page,
+        pageSize,
+        total: Number(countRes.rows[0].total),
+      });
     });
   } catch (err) {
     return handleError(err);
@@ -81,12 +83,12 @@ export async function POST(req: Request) {
     await ensureSchema();
     const id = crypto.randomUUID();
     const passwordHash = await hash(password, 12);
-    const res = await getPool().query(
+    const res = await withWorkspace(client => client.query(
       `INSERT INTO course_users(id, username, name, role, enabled, password_hash, auth_version, created_at)
        VALUES($1, $2, $3, $4, true, $5, 1, now())
        RETURNING id, username, name, role, enabled, created_at`,
       [id, username, name, roleRaw, passwordHash]
-    );
+    ));
     const r = res.rows[0];
     return ok(
       {

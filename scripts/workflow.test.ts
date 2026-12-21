@@ -78,3 +78,46 @@ test('升级保留审核记录、任务、已移除工序、候选及原表，�
 });
 test('连续登录失败锁定及到期恢复',async()=>verifyLock());
 test('三角色、订单并发版本、分页、排程、保存、审核、历史、停用会话',async()=>verifyCourse(localFetch));
+
+test('演示模式：会话隔离、刷新保留、退出复原及重复使用编号',async()=>{
+  const {hash}=await import('bcryptjs');
+  const base='http://localhost:3108';
+  const password=crypto.randomUUID();
+  await db.query("INSERT INTO course_users(id,username,name,role,enabled,password_hash) VALUES ('demo-test','demo-test','Demo','admin',true,$1)",[await hash(password,4)]);
+  const call=(cookie:string,path:string,body?:object)=>localFetch(base+'/api/'+path,{
+    method:body?'POST':'GET', headers:{cookie,origin:base,'content-type':'application/json'},
+    body:body?JSON.stringify(body):undefined
+  });
+  async function login(){
+    const res=await call('','auth/login',{username:'demo-test',password,demo:true});
+    assert.equal(res.status,200,await res.text());
+    const cookie=res.headers.get('set-cookie')!.split(';')[0];
+    assert.ok(cookie.includes('=demo.'));
+    return cookie;
+  }
+  const device={code:'DEMO-01',name:'测试',type:'DEMO',enabled:true};
+  const count=async(cookie:string)=>(await (await call(cookie,'equipment?keyword=DEMO-01')).json()).data.total;
+  const a=await login();
+  assert.equal((await call(a,'equipment',device)).status,201);
+  assert.equal(await count(a),1);
+  const order=await (await call(a,'orders',{code:'DEMO-A',name:'轴',due:'2030-01-02T16:00+08:00',
+    operations:[{sequence:1,name:'粗车',type:'DEMO',hours:'1'}]})).json();
+  const candidate=await (await call(a,'scheduling/run',{orderIds:[order.data.id],startAt:'2030-01-02T08:00+08:00'})).json();
+  const draft=await (await call(a,'drafts',{name:'DEMO-A',candidateId:candidate.data.candidateId,requestKey:crypto.randomUUID()})).json();
+  const path='drafts/'+draft.data.id;
+  assert.equal((await call(a,path+'/submit',{})).status,200);
+  assert.equal((await call(a,path+'/review',{decision:'APPROVED',opinion:'通过'})).status,200);
+  assert.equal((await (await call(a,path)).json()).data.status,'APPROVED');
+  const b=await login();
+  assert.equal((await call(b,path)).status,404);
+  assert.equal(await count(b),0);
+  assert.equal((await call(a,'auth/logout',{})).status,204);
+  assert.equal((await call(a,'equipment')).status,401);
+  assert.equal((await call(b,'equipment',device)).status,201);
+  assert.equal((await call(b,'auth/logout',{})).status,204);
+  const c=await login();
+  assert.equal(await count(c),0);
+  assert.equal((await call(c,'auth/logout',{})).status,204);
+  assert.equal((await db.query("SELECT 1 FROM pg_namespace WHERE nspname LIKE 'demo_%'")).rows.length,0);
+  assert.equal((await db.query("SELECT 1 FROM public.course_equipment WHERE equipment_code='DEMO-01'")).rows.length,0);
+});

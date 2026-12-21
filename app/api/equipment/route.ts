@@ -1,4 +1,5 @@
-import { ensureSchema, getPool, withPlanningLock } from '@/lib/db';
+import { withPlanningLock, withWorkspace } from '@/lib/workspace';
+import { ensureSchema } from '@/lib/db';
 import {
   ApiError,
   assertSameOrigin,
@@ -41,34 +42,35 @@ export async function GET(req: Request) {
     }
 
     const whereClause = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const pool = getPool();
+    return await withWorkspace(async pool => {
 
-    const [countRes, listRes, typesRes] = await Promise.all([
-      pool.query(`SELECT count(*)::int AS total FROM course_equipment ${whereClause}`, params),
-      pool.query(
-        `SELECT equipment_id, equipment_code, equipment_name, equipment_type, enabled
-         FROM course_equipment ${whereClause}
-         ORDER BY equipment_code ASC
-         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-        [...params, pageSize, offset]
-      ),
-      pool.query(`SELECT DISTINCT equipment_type FROM course_equipment ORDER BY equipment_type ASC`),
-    ]);
+      const [countRes, listRes, typesRes] = await Promise.all([
+        pool.query(`SELECT count(*)::int AS total FROM course_equipment ${whereClause}`, params),
+        pool.query(
+          `SELECT equipment_id, equipment_code, equipment_name, equipment_type, enabled
+           FROM course_equipment ${whereClause}
+           ORDER BY equipment_code ASC
+           LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+          [...params, pageSize, offset]
+        ),
+        pool.query(`SELECT DISTINCT equipment_type FROM course_equipment ORDER BY equipment_type ASC`),
+      ]);
 
-    const items: EquipmentDTO[] = listRes.rows.map((r) => ({
-      id: r.equipment_id,
-      code: r.equipment_code,
-      name: r.equipment_name,
-      type: r.equipment_type,
-      enabled: Boolean(r.enabled),
-    }));
+      const items: EquipmentDTO[] = listRes.rows.map((r) => ({
+        id: r.equipment_id,
+        code: r.equipment_code,
+        name: r.equipment_name,
+        type: r.equipment_type,
+        enabled: Boolean(r.enabled),
+      }));
 
-    return ok({
-      items,
-      equipmentTypes: typesRes.rows.map((r) => r.equipment_type as string),
-      page,
-      pageSize,
-      total: Number(countRes.rows[0].total),
+      return ok({
+        items,
+        equipmentTypes: typesRes.rows.map((r) => r.equipment_type as string),
+        page,
+        pageSize,
+        total: Number(countRes.rows[0].total),
+      });
     });
   } catch (err) {
     return handleError(err);

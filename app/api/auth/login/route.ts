@@ -1,3 +1,4 @@
+import { startDemo } from '@/lib/workspace';
 import { NextResponse } from 'next/server';
 import { compare } from 'bcryptjs';
 import { withTransaction, sha256 } from '@/lib/db';
@@ -51,13 +52,14 @@ export async function POST(req: Request) {
         [user.id]
       );
 
-      const token = crypto.randomUUID() + crypto.randomUUID();
+      const token = (body.demo === true ? "demo." : "") + crypto.randomUUID() + crypto.randomUUID();
       await pool.query(
         `INSERT INTO course_sessions(token_hash, user_id, auth_version, created_at, expires_at)
          VALUES($1, $2, $3, now(), now() + interval '8 hours')`,
         [sha256(token), user.id, Number(user.auth_version)]
       );
 
+      if (body.demo === true) await startDemo(pool, token);
       return { user, token };
     });
     if (!session) throw new ApiError(401, 'AUTH_FAILED', '账号或密码错误，或账号已停用/锁定');

@@ -1,4 +1,5 @@
-import { ensureSchema, getPool, withPlanningLock } from '@/lib/db';
+import { withPlanningLock, withWorkspace } from '@/lib/workspace';
+import { ensureSchema } from '@/lib/db';
 import {
   ApiError,
   assertSameOrigin,
@@ -20,40 +21,41 @@ export async function GET(
     await requireAuth(['admin', 'planner']);
     await ensureSchema();
     const { id } = await context.params;
-    const pool = getPool();
-    const oRes = await pool.query(
-      `SELECT order_id, order_code, order_name, due_at, updated_at
-       FROM course_orders WHERE order_id = $1`,
-      [id]
-    );
-    if (!oRes.rows.length) {
-      throw new ApiError(404, 'NOT_FOUND', '订单不存在');
-    }
-    const opRes = await pool.query(
-      `SELECT operation_id, order_id, operation_name, sequence_no, equipment_type, duration_hours::text AS duration_hours, is_active
-       FROM course_operations
-       WHERE order_id = $1 AND is_active = true
-       ORDER BY sequence_no ASC`,
-      [id]
-    );
-    const r = oRes.rows[0];
-    const order: OrderDTO = {
-      id: r.order_id,
-      code: r.order_code,
-      name: r.order_name,
-      due: new Date(r.due_at).toISOString(),
-      updatedAt: new Date(r.updated_at).toISOString(),
-      operations: opRes.rows.map((p) => ({
-        id: p.operation_id,
-        orderId: p.order_id,
-        name: p.operation_name,
-        sequence: Number(p.sequence_no),
-        type: p.equipment_type,
-        hours: normalizeDurationHours(p.duration_hours),
-        isActive: true,
-      })),
-    };
-    return ok(order);
+    return await withWorkspace(async pool => {
+      const oRes = await pool.query(
+        `SELECT order_id, order_code, order_name, due_at, updated_at
+         FROM course_orders WHERE order_id = $1`,
+        [id]
+      );
+      if (!oRes.rows.length) {
+        throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      }
+      const opRes = await pool.query(
+        `SELECT operation_id, order_id, operation_name, sequence_no, equipment_type, duration_hours::text AS duration_hours, is_active
+         FROM course_operations
+         WHERE order_id = $1 AND is_active = true
+         ORDER BY sequence_no ASC`,
+        [id]
+      );
+      const r = oRes.rows[0];
+      const order: OrderDTO = {
+        id: r.order_id,
+        code: r.order_code,
+        name: r.order_name,
+        due: new Date(r.due_at).toISOString(),
+        updatedAt: new Date(r.updated_at).toISOString(),
+        operations: opRes.rows.map((p) => ({
+          id: p.operation_id,
+          orderId: p.order_id,
+          name: p.operation_name,
+          sequence: Number(p.sequence_no),
+          type: p.equipment_type,
+          hours: normalizeDurationHours(p.duration_hours),
+          isActive: true,
+        })),
+      };
+      return ok(order);
+    });
   } catch (err) {
     return handleError(err);
   }
