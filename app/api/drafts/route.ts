@@ -28,7 +28,7 @@ export const runtime = 'nodejs';
 
 export async function GET(req: Request) {
   try {
-    const user = await requireAuth(['planner', 'production_manager']);
+    const user = await requireAuth(['admin', 'planner', 'production_manager']);
     await ensureSchema();
     const { page, pageSize, offset } = parsePagination(req.url);
     const sp = new URL(req.url).searchParams;
@@ -117,7 +117,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     assertSameOrigin(req);
-    const planner = await requireAuth(['planner']);
+    const planner = await requireAuth(['admin', 'planner']);
     const body = await req.json();
 
     const candidateId = requireUuid(body.candidateId, 'candidateId', '候选编号');
@@ -183,7 +183,7 @@ export async function POST(req: Request) {
         if (!chainRes.rows.length) {
           throw new ApiError(404, 'NOT_FOUND', '指定的草案组不存在');
         }
-        if (chainRes.rows[0].author_id !== planner.id) {
+        if (planner.role !== 'admin' && chainRes.rows[0].author_id !== planner.id) {
           throw new ApiError(403, 'FORBIDDEN', '仅该草案组的最初编制者可创建同组新版本，请另建新草案组');
         }
         versionNo = Number(chainRes.rows[chainRes.rows.length - 1].version_no) + 1;

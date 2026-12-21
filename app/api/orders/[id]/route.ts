@@ -17,7 +17,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    await requireAuth(['planner']);
+    await requireAuth(['admin', 'planner']);
     await ensureSchema();
     const { id } = await context.params;
     const pool = getPool();
@@ -65,7 +65,7 @@ export async function PUT(
 ) {
   try {
     assertSameOrigin(req);
-    await requireAuth(['planner']);
+    await requireAuth(['admin', 'planner']);
     const { id } = await context.params;
     const body = await req.json();
 

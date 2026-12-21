@@ -282,24 +282,28 @@ function ScheduleResultsView({
 
 export function CourseApp({ viewer }: { viewer: UserDTO }) {
   const navItems = useMemo(() => {
+    const items: { id: SectionKey; label: string; icon: string }[] = [];
     if (viewer.role === 'admin') {
-      return [
-        { id: 'equipment' as SectionKey, label: '设备管理', icon: '▦' },
-        { id: 'users' as SectionKey, label: '业务账号', icon: '⌘' },
-      ];
+      items.push(
+        { id: 'equipment', label: '设备管理', icon: '▦' },
+        { id: 'users', label: '业务账号', icon: '⌘' }
+      );
     }
-    if (viewer.role === 'planner') {
-      return [
-        { id: 'orders' as SectionKey, label: '订单工序', icon: '▤' },
-        { id: 'equipment' as SectionKey, label: '设备查询', icon: '▦' },
-        { id: 'schedule' as SectionKey, label: '排程工作台', icon: '≋' },
-        { id: 'drafts' as SectionKey, label: '草案记录', icon: '◎' },
-      ];
+    if (viewer.role !== 'production_manager') {
+      items.push({ id: 'orders', label: '订单工序', icon: '▤' });
+      if (viewer.role === 'planner') items.push({ id: 'equipment', label: '设备查询', icon: '▦' });
+      items.push(
+        { id: 'schedule', label: '排程工作台', icon: '≋' },
+        { id: 'drafts', label: '草案记录', icon: '◎' }
+      );
     }
-    return [
-      { id: 'pending' as SectionKey, label: '待审草案', icon: '✓' },
-      { id: 'history' as SectionKey, label: '历史审核', icon: '◎' },
-    ];
+    if (viewer.role !== 'planner') {
+      items.push(
+        { id: 'pending', label: '待审草案', icon: '✓' },
+        { id: 'history', label: '历史审核', icon: '◎' }
+      );
+    }
+    return items;
   }, [viewer.role]);
 
   const [section, setSection] = useState<SectionKey>(navItems[0].id);
@@ -372,7 +376,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
 
   const loadOrders = useCallback(
     async (keyword = orderSearch, page = 1) => {
-      if (viewer.role !== 'planner') return;
+      if (viewer.role === 'production_manager') return;
       const qs = new URLSearchParams({ pageSize: '20', page: String(page) });
       if (keyword.trim()) qs.set('keyword', keyword.trim());
       const { data } = await apiJson<{ items: OrderDTO[]; total: number }>(`/api/orders?${qs}`);
@@ -418,9 +422,8 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
 
   const loadDrafts = useCallback(
     async (targetSection: SectionKey = section, page = 1) => {
-      if (viewer.role === 'admin') return;
       const query = ++draftQuery.current;
-      if (targetSection === 'pending' && viewer.role === 'production_manager') {
+      if (targetSection === 'pending' && viewer.role !== 'planner') {
         const qs = new URLSearchParams({ pageSize: '20', page: String(page) });
         if (draftNameQuery.trim()) qs.set('name', draftNameQuery.trim());
         if (submittedFrom) qs.set('submittedFrom', shanghaiInputToIso(submittedFrom));
@@ -448,7 +451,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
       setDraftList(data.items);
       setDraftTotal(data.total);
 
-      if (viewer.role === 'production_manager') {
+      if (viewer.role !== 'planner') {
         const pRes = await apiJson<{ total: number }>('/api/reviews/pending?pageSize=1');
         if (draftQuery.current === query) setPendingCount(pRes.data.total);
       }
@@ -474,7 +477,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
     void (async () => {
       try {
         if (viewer.role === 'admin') {
-          await Promise.all([loadEquipment('', '', ''), loadUsers('')]);
+          await Promise.all([loadEquipment('', '', ''), loadUsers(''), loadOrders(''), loadDrafts('drafts')]);
         } else if (viewer.role === 'planner') {
           await Promise.all([loadOrders(''), loadEquipment('', '', ''), loadDrafts('drafts')]);
         } else {
@@ -819,11 +822,11 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
     setCandidate(null);
     setSaveRequestKey('');
     setDraftNameInput(detail.name);
-    setRevisionGroupId(detail.authorId === viewer.id ? detail.groupId : '');
+    setRevisionGroupId((detail.authorId === viewer.id || viewer.role === 'admin') ? detail.groupId : '');
     setActiveDetail(null);
     setSection('schedule');
     notify(
-      detail.authorId === viewer.id
+      (detail.authorId === viewer.id || viewer.role === 'admin')
         ? `已复制 V${detail.version} 输入，保存时将在原草案组生成新版本`
         : `已复制输入，保存时将为您新建独立草案组`
     );
@@ -948,7 +951,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
           {/* =====================================================
               1. 订单与工序（计划员）
              ===================================================== */}
-          {section === 'orders' && viewer.role === 'planner' ? (
+          {section === 'orders' && viewer.role !== 'production_manager' ? (
             <>
               <section className="page-heading">
                 <div>
@@ -1518,7 +1521,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
           {/* =====================================================
               3. 排程工作台（计划员，严格匹配图 6-3）
              ===================================================== */}
-          {section === 'schedule' && viewer.role === 'planner' ? (
+          {section === 'schedule' && viewer.role !== 'production_manager' ? (
             <>
               <section className="page-heading">
                 <div>
@@ -1734,7 +1737,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
                       ? '核对已提交版本的工时、交期、人员物料及实际在制安排，任务与甘特图始终保持只读。'
                       : section === 'history'
                       ? '查阅已通过与已驳回的历史固定版本、输入快照及最终审核意见。'
-                      : '计划员可共享查看车间全部草案版本，提交本人草稿审核，或复制任意可见版本输入重新排程。'}
+                      : '可查看车间全部草案版本，复制输入重新排程。' + (viewer.role === 'admin' ? '管理员可提交任意草稿。' : '计划员可提交本人草稿。')}
                   </p>
                 </div>
                 {activeDetail ? (
@@ -1972,9 +1975,9 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
                       </div>
                     </details>
 
-                    {viewer.role === 'planner' ? (
+                    {viewer.role !== 'production_manager' ? (
                       <div className="actions-row">
-                        {activeDetail.authorId === viewer.id && activeDetail.status === 'DRAFT' ? (
+                        {(activeDetail.authorId === viewer.id || viewer.role === 'admin') && activeDetail.status === 'DRAFT' ? (
                           <button
                             type="button"
                             className="primary-button"
@@ -1990,7 +1993,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
                           onClick={() => handleCopyDraftToSchedule(activeDetail)}
                         >
                           复制输入并重新排程
-                          {activeDetail.authorId === viewer.id ? '（同组新版本）' : '（新建草案组）'}
+                          {(activeDetail.authorId === viewer.id || viewer.role === 'admin') ? '（同组新版本）' : '（新建草案组）'}
                         </button>
                       </div>
                     ) : null}
@@ -2002,7 +2005,7 @@ export function CourseApp({ viewer }: { viewer: UserDTO }) {
                     titlePrefix={`V${activeDetail.version} 只读`}
                   />
 
-                  {viewer.role === 'production_manager' && activeDetail.status === 'PENDING' ? (
+                  {viewer.role !== 'planner' && activeDetail.status === 'PENDING' ? (
                     <section className="highlight-box">
                       <p className="section-kicker">SINGLE-STAGE REVIEW DECISION</p>
                       <h3 style={{ margin: '4px 0 8px', fontSize: 16 }}>提交最终审核决定</h3>

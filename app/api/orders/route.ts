@@ -21,7 +21,7 @@ export const runtime = 'nodejs';
 
 export async function GET(req: Request) {
   try {
-    await requireAuth(['planner']);
+    await requireAuth(['admin', 'planner']);
     await ensureSchema();
     const { page, pageSize, offset } = parsePagination(req.url);
     const keyword = (new URL(req.url).searchParams.get('keyword') ?? '').trim().toLowerCase();
@@ -93,7 +93,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     assertSameOrigin(req);
-    await requireAuth(['planner']);
+    await requireAuth(['admin', 'planner']);
     const body = await req.json();
 
     const code = requireBizCode(body.code, 'code', '订单编号');

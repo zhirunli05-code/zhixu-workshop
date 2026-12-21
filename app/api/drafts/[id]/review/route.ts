@@ -10,7 +10,7 @@ export async function POST(
 ) {
   try {
     assertSameOrigin(req);
-    const manager = await requireAuth(['production_manager']);
+    const manager = await requireAuth(['admin', 'production_manager']);
     const { id } = await context.params;
     const body = await req.json();
 

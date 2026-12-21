@@ -5,7 +5,7 @@ export const runtime = 'nodejs';
 
 export async function GET(req: Request) {
   try {
-    await requireAuth(['production_manager']);
+    await requireAuth(['admin', 'production_manager']);
     await ensureSchema();
     const { page, pageSize, offset } = parsePagination(req.url);
     const sp = new URL(req.url).searchParams;

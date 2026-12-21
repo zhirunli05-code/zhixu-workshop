@@ -288,6 +288,30 @@ export async function verifyCourse(fetch: typeof globalThis.fetch = globalThis.f
     assert.equal(reviewPage.data.total,2);
     await pool.query("UPDATE course_candidates SET expires_at=now()-interval '1 minute' WHERE candidate_id=$1",[fresh.candidateId]);
     await req(planner.cookie,'POST','/api/drafts',{candidateId:fresh.candidateId,name:'过期草案',requestKey:crypto.randomUUID()},410);
+    mark('Admin scheduling, delegated submission and review');
+    await req(admin.cookie, 'GET', '/api/orders');
+    await req(planner.cookie, 'GET', '/api/reviews/pending', undefined, 403);
+    const adminInput = { orderIds: [orderA.id], startAt: cand.input.start };
+    for (const owner of [planner, admin]) {
+      const run = await req<CandidateDTO>(owner.cookie, 'POST', '/api/scheduling/run', adminInput);
+      const draft = (await req<DraftDTO>(owner.cookie, 'POST', '/api/drafts', {
+        candidateId: run.data.candidateId, name: prefix + '-admin-' + owner.id,
+        requestKey: crypto.randomUUID(), groupId: saveRes.data.groupId,
+      }, 201)).data;
+      const path = '/api/drafts/' + draft.id;
+      await req(admin.cookie, 'GET', path);
+      if (owner === admin) await req(planner.cookie, 'POST', path + '/submit', undefined, 403);
+      await req(admin.cookie, 'POST', path + '/submit');
+      const queue = await req<{ items: DraftDTO[] }>(admin.cookie, 'GET', '/api/reviews/pending?name=' + prefix);
+      assert.ok(queue.data.items.some(item => item.id === draft.id));
+      const verdict = { decision: 'APPROVED', opinion: '同意执行' };
+      await req(planner.cookie, 'POST', path + '/review', verdict, 403);
+      const reviewed = await req<DraftDTO>(admin.cookie, 'POST', path + '/review', verdict);
+      assert.equal(reviewed.data.review?.reviewerId, admin.id);
+      assert.equal(reviewed.data.authorId, owner.id);
+      const archive = await req<{ items: DraftDTO[] }>(admin.cookie, 'GET', '/api/drafts?status=HISTORY&name=' + prefix);
+      assert.ok(archive.data.items.some(item => item.id === draft.id));
+    }
     mark('step 8: immutability trigger & disable session');
     // 8. Verify immutability trigger rejects direct UPDATE/DELETE on saved history
     await assert.rejects(

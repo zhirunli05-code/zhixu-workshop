@@ -7,7 +7,7 @@ export const runtime = 'nodejs';
 export async function POST(req: Request) {
   try {
     assertSameOrigin(req);
-    const planner = await requireAuth(['planner']);
+    const planner = await requireAuth(['admin', 'planner']);
     const body = await req.json();
 
     const rawIds = body.orderIds;

@@ -10,7 +10,7 @@ export async function POST(
 ) {
   try {
     assertSameOrigin(req);
-    const planner = await requireAuth(['planner']);
+    const planner = await requireAuth(['admin', 'planner']);
     const { id } = await context.params;
 
     const outcome = await withPlanningLock(async (client) => {
@@ -23,7 +23,7 @@ export async function POST(
         throw new ApiError(404, 'NOT_FOUND', '草案版本不存在');
       }
       const row = lockRes.rows[0];
-      if (row.author_id !== planner.id) {
+      if (planner.role !== 'admin' && row.author_id !== planner.id) {
         throw new ApiError(403, 'FORBIDDEN', '仅编制该版本的计划员本人可提交审核');
       }
       if (row.status !== 'DRAFT') {

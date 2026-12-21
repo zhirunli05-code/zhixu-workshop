@@ -983,6 +983,8 @@ textarea:focus-visible {
 }
 
 .sidebar nav {
+  min-height: 0;
+  overflow-y: auto;
   width: 100%;
   display: grid;
   gap: 7px;
@@ -2039,7 +2041,14 @@ textarea:focus-visible {
     display: none;
   }
   .sidebar nav {
+    overflow-x: auto;
+    overflow-y: hidden;
     display: flex;
+  }
+  .sidebar .nav-item {
+    flex: 1 0 64px;
+  }
+  .sidebar nav {
     justify-content: space-around;
     gap: 4px;
   }

@@ -8,7 +8,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const user = await requireAuth(['planner', 'production_manager']);
+    const user = await requireAuth(['admin', 'planner', 'production_manager']);
     const { id } = await context.params;
 
     const detail = await withTransaction(async (client) => loadDraftDetail(client, id));

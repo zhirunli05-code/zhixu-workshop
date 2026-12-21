@@ -16,7 +16,7 @@ const copy = {
     workspace: '登录工作台',
     workspaceCopy: '使用管理员分配的岗位账号进入对应权限区域。',
     accountGuide: '账号说明',
-    accountGuideCopy: '系统设管理员、计划员与生产负责人三类固定角色，由管理员统一维护。',
+    accountGuideCopy: '系统设管理员、计划员与生产负责人三类固定角色，管理员可管理账号、设备并完成排程和审核。',
     boundary: '单车间协同边界',
     boundaryCopy: '订单表单录入 · EDD 最早完工排程 · 固定版本单级审核。',
     drawerKicker: 'SECURE ACCESS',
