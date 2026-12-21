@@ -1,4 +1,5 @@
 'use client';
+import { rerunWithBackup } from '@/lib/backup-revision';
 import { resourceSummary, type versionMetrics } from '@/lib/resource-summary';
 
 import { typeCode, typeLabel, typeName } from '@/lib/equipment-types';
@@ -884,29 +885,29 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     );
   }
 
+  const [backupProgress, setBackupProgress] = useState('');
   async function enableBackup(detail: DraftDTO) {
     clearAlerts();
     setBusy(true);
     setRevision(null);
     let enabled = false;
     try {
-      await apiJson('/api/equipment/Q02', {method:'PUT', body:JSON.stringify({enabled:true, rejectedId:detail.id})});
-      enabled = true;
-      void loadEquipment().catch(() => setWarningBanner('请重新打开设备管理核对设备状态。'));
-      const { ids, localStart } = copySelection(detail.input);
-      const { data } = await apiJson<CandidateDTO>('/api/scheduling/run', {
-        method: 'POST',
-        body: JSON.stringify({orderIds: ids, startAt: detail.input.start}),
+      setBackupProgress('正在启用备用质检工位 Q02…');
+      const data = await rerunWithBackup(detail, apiJson, () => {
+        enabled = true;
+        setBackupProgress('Q02 已启用，正在按原订单和开工时间重排…');
+        if (candidate && resourceSummary(candidate)) {
+          setCandidate(null);
+          setSaveRequestKey('');
+        }
+        void loadEquipment().catch(() => setWarningBanner('请重新打开设备管理核对设备状态。'));
       });
-      const next = resourceSummary(data);
-      if (!matchesSelection(data.input, ids, localStart) || !next?.backup || next.key !== resourceSummary(detail)?.key) {
-        throw new Error('请核对订单、交期、工序及其他设备是否与第一版一致。');
-      }
       setRevision({parentId: detail.id, result: data, requestKey: crypto.randomUUID()});
       notify('已启用 Q02 并完成重排，请核对第二版后重新提交。');
     } catch (err) {
       setErrorBanner((enabled ? 'Q02 已启用，重排失败。' : '') + (err as Error).message);
     } finally {
+      setBackupProgress('');
       setBusy(false);
     }
   }
@@ -938,6 +939,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
   const [promptBackup, setPromptBackup] = useState(false);
   const backupDialog = useRef<HTMLDialogElement>(null);
   const backupBanner = useRef<HTMLElement>(null);
+  const backupButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (promptBackup) backupDialog.current?.showModal();
   }, [promptBackup]);
@@ -951,8 +953,8 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
     }}>前往草案记录调整设备</button>
   ) : null;
   useEffect(() => {
-    if (section === 'drafts' && canOptimize) backupBanner.current?.scrollIntoView({block: 'center'});
-  }, [section, canOptimize]);
+    if (section === 'drafts' && canOptimize) (backupButton.current ?? backupBanner.current)?.scrollIntoView({block: 'center'});
+  }, [section, canOptimize, preview]);
   // Derived KPI metrics for scheduling
   const resource = demo && candidate ? resourceSummary(candidate) : null;
   const scheduleMetrics = useMemo(() => {
@@ -1873,7 +1875,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                       ? '核对已提交版本的工时、交期、人员物料及实际在制安排，任务与甘特图始终保持只读。'
                       : section === 'history'
                       ? '查阅已通过与已驳回的历史固定版本、输入快照及最终审核意见。'
-                      : '可查看车间全部草案版本，复制输入重新排程。' + (viewer.role === 'admin' ? '管理员可提交任意草稿。' : '计划员可提交本人草稿。')}
+                      : '可查看车间全部草案版本。' + (demo && viewer.role === 'admin' ? '法兰质检第一版被驳回后，可在详情中增添 Q02 并重新排程。' : '') + (viewer.role === 'admin' ? '管理员可提交任意草稿。' : '计划员可提交本人草稿。')}
                   </p>
                 </div>
                 {activeDetail ? (
@@ -2032,10 +2034,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                       {section !== 'drafts' ? backupAction : preview && Date.parse(preview.expiresAt) > nowMs ? (
                         <button type="button" className="primary-button" disabled={busy}
                           onClick={() => void resubmitRevision(activeDetail)}>保存第二版并重新提交审核</button>
-                      ) : (
-                        <button type="button" className="primary-button" disabled={busy}
-                          onClick={() => void enableBackup(activeDetail)}>{preview ? '结果已过期，重新排程' : '增添备用质检工位 Q02 并重新排程'}</button>
-                      )}
+                      ) : null}
                     </section>
                   )}
                   {preview && <ScheduleResultsView tasks={preview.tasks} lateness={preview.lateness} titlePrefix="第二版预览（未提交）" />}
@@ -2135,7 +2134,7 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                       </div>
                     </details>
 
-                    {viewer.role !== 'production_manager' && !canOptimize ? (
+                    {viewer.role !== 'production_manager' && (section === 'drafts' || !canOptimize) ? (
                       <div className="actions-row">
                         {(activeDetail.authorId === viewer.id || viewer.role === 'admin') && activeDetail.status === 'DRAFT' ? (
                           <button
@@ -2147,15 +2146,29 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                             {busy ? '正在校验并提交…' : '提交审核'}
                           </button>
                         ) : null}
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          disabled={!!firstRound && !activeDetail.comparison && !('REJECTED' === activeDetail.status && viewer.role !== 'admin')}
-                          onClick={() => handleCopyDraftToSchedule(activeDetail)}
-                        >
-                          复制输入并重新排程
-                          {(activeDetail.authorId === viewer.id || viewer.role === 'admin') ? '（同组新版本）' : '（新建草案组）'}
-                        </button>
+                        {section === 'drafts' ? (
+                          !preview || Date.parse(preview.expiresAt) <= nowMs ? (
+                            <>
+                              <button ref={backupButton} type="button" className="primary-button"
+                                disabled={busy || !canOptimize}
+                                onClick={() => void enableBackup(activeDetail)}>
+                                {backupProgress || '增添备用质检工位 Q02 并重新排程'}
+                              </button>
+                              {!canOptimize && <span>仅管理员可在演示模式下对已驳回、尚未完成对比的法兰质检第一版执行此操作。</span>}
+                              {preview && <span>预览已过期，请重新排程。</span>}
+                            </>
+                          ) : null
+                        ) : (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={!!firstRound && !activeDetail.comparison && !('REJECTED' === activeDetail.status && viewer.role !== 'admin')}
+                            onClick={() => handleCopyDraftToSchedule(activeDetail)}
+                          >
+                            复制输入并重新排程
+                            {(activeDetail.authorId === viewer.id || viewer.role === 'admin') ? '（同组新版本）' : '（新建草案组）'}
+                          </button>
+                        )}
                       </div>
                     ) : null}
                   </section>

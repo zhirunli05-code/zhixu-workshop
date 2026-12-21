@@ -157,9 +157,20 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   assert.equal((await enable(v1.id)).status,409);
   assert.equal((await call(a,p1+'/review',{decision:'REJECTED',opinion:'请启用备用工位'})).status,200);
   assert.equal((await enable(pendingId)).status,409);
-  const updated=await enable(v1.id);
-  assert.equal(updated.status,200,await updated.text());
-  const second=await run(a);
+  const { rerunWithBackup } = await import('../lib/backup-revision');
+  const rejected = (await (await call(a,p1)).json()).data;
+  const steps: string[] = [];
+  const rerun = await rerunWithBackup(rejected, async (url, init) => {
+    steps.push(url);
+    const response = await localFetch(base+url, {...init, headers:{cookie:a,origin:base,'content-type':'application/json'}});
+    assert.equal(response.status,200);
+    return response.json();
+  }, () => steps.push('enabled'));
+  assert.deepEqual(steps, ['/api/equipment/Q02','enabled','/api/scheduling/run']);
+  candidateId = rerun.candidateId;
+  assert.equal(rerun.tasks.length,12);
+  const stats = resourceSummary(rerun)!;
+  const second = {...stats,end:toShanghaiInputValue(new Date(stats.end).toISOString()).slice(11,16)};
   assert.deepEqual(second,{key:first.key,backup:true,stations:'Q01、Q02',wait:2,late:0,hours:0,end:'16:00'});
   const v2=await save(v1.groupId);
   assert.equal(v2.version,2);
