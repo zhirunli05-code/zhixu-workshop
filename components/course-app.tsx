@@ -1585,6 +1585,26 @@ export function CourseApp({ viewer, demo }: { viewer: UserDTO; demo: boolean }) 
                     <h3>排程输入选择</h3>
                   </div>
                   <div className="actions-row" style={{ marginTop: 0 }}>
+                    {demo && !revisionGroupId && (
+                      <button type="button" className="secondary-button" disabled={busy || !scheduleOrders.length}
+                        onClick={() => {
+                          const group = scheduleOrders.filter(o => /^CD-10[1-4]$/.test(o.code));
+                          const urgent = group.find(o => o.code === 'CD-101');
+                          if (!urgent || group.length !== 4) {
+                            setErrorBanner('当前会话缺少案例订单，请退出并重新登录演示模式');
+                            return;
+                          }
+                          clearAlerts();
+                          setSelectedOrderIds(group.map(o => o.id));
+                          setStartAtLocal(toShanghaiInputValue(urgent.due).slice(0,10) + 'T08:00');
+                          setCandidate(null);
+                          setSaveRequestKey('');
+                          setDraftNameInput('传动轴生产排程');
+                          notify('已选择四张传动轴订单，按急件交付日 08:00 开工');
+                        }}>
+                        载入急单案例
+                      </button>
+                    )}
                     <button
                       disabled={busy} type="button"
                       className="secondary-button"

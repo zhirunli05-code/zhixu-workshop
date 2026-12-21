@@ -97,7 +97,36 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   }
   const device={code:'DEMO-01',name:'测试',type:'DEMO',enabled:true};
   const count=async(cookie:string)=>(await (await call(cookie,'equipment?keyword=DEMO-01')).json()).data.total;
+  async function checkSeed(cookie:string) {
+    const read=async(path:string)=>(await (await call(cookie,path)).json()).data;
+    const eq=await read('equipment');
+    assert.deepEqual(eq.stats,{total:14,enabled:12,disabled:2});
+    assert.equal(eq.equipmentTypes.length,6);
+    const list=await read('orders?pageSize=20');
+    assert.equal(list.total,12);
+    const history=await read('drafts?status=HISTORY');
+    assert.equal(history.total,2);
+    const pending=await read('reviews/pending');
+    assert.equal(pending.total,1);
+    const {toShanghaiInputValue}=await import('../lib/selection');
+    const date=toShanghaiInputValue((await read('orders/CD-101')).due).slice(0,10);
+    for(const [hour,late] of [['08',2],['06',0]] as const){
+      const res=await call(cookie,'scheduling/run',{orderIds:['CD-101','CD-102','CD-103','CD-104'],startAt:date+'T'+hour+':00:00+08:00'});
+      const {data}=await res.json();
+      assert.equal(data.tasks.length,12);
+      assert.deepEqual(data.lateness.map((x:{lateHours:number})=>x.lateHours),late?[late]:[]);
+    }
+    for(const item of history.items){
+      const detail=await read('drafts/'+item.id);
+      assert.equal(detail.tasks.length,6);
+      assert.equal(detail.review.decision,item.status);
+    }
+    return pending.items[0].id;
+  }
   const a=await login();
+  const pendingId=await checkSeed(a);
+  const decision=await call(a,'drafts/'+pendingId+'/review',{decision:'APPROVED',opinion:'已核对'});
+  assert.equal(decision.status,200,await decision.text());
   assert.equal((await call(a,'equipment',device)).status,201);
   assert.equal(await count(a),1);
   const order=await (await call(a,'orders',{code:'DEMO-A',name:'轴',due:'2030-01-02T16:00+08:00',
@@ -117,7 +146,7 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
     const page=(await (await call(a,'equipment?'+query)).json()).data;
     assert.deepEqual(page.stats,globalStats);
     if(query.startsWith('keyword=五轴')){
-      assert.equal(page.total,2);
+      assert.equal(page.total,5);
       assert.equal(page.items.length,1);
       assert.equal(page.items[0].type,'five_axis');
     }
@@ -130,6 +159,7 @@ test('演示模式：会话隔离、刷新保留、退出复原及重复使用�
   assert.equal((await call(b,'equipment',device)).status,201);
   assert.equal((await call(b,'auth/logout',{})).status,204);
   const c=await login();
+  await checkSeed(c);
   assert.equal(await count(c),0);
   assert.equal((await call(c,'auth/logout',{})).status,204);
   assert.equal((await db.query("SELECT 1 FROM pg_namespace WHERE nspname LIKE 'demo_%'")).rows.length,0);

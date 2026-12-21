@@ -1,3 +1,4 @@
+import { seedDefense } from './defense';
 import type { PoolClient } from '@neondatabase/serverless';
 import { cookies } from 'next/headers';
 import { sha256, withTransaction } from './db';
@@ -27,15 +28,18 @@ export async function startDemo(client: PoolClient, token: string) {
     WHERE s.expires_at <= now() OR s.revoked_at IS NOT NULL
     LIMIT 3 FOR UPDATE OF s SKIP LOCKED`);
   for (const row of expired.rows) await removeDemo(client,row.token_hash);
-  await client.query("SELECT guard_key FROM public.course_guard WHERE guard_key='PLANNING_DATA' FOR SHARE");
   await client.query(`DO $copy$
     BEGIN
       CREATE SCHEMA ${name};
       ${tables.map(t=>'CREATE TABLE '+name+'.course_'+t+' (LIKE public.course_'+t+' INCLUDING ALL);').join('\n')}
       INSERT INTO ${name}.course_users(id,username,name,role,enabled,password_hash,created_at)
-        SELECT id,username,name,role,enabled,'',created_at FROM public.course_users;
-      ${tables.slice(2,-1).map(t=>'INSERT INTO '+name+'.course_'+t+' SELECT * FROM public.course_'+t+';').join('\n')}
+        SELECT id,username,name,role,enabled,'',created_at FROM public.course_users WHERE username NOT IN ('sample_planner','sample_manager');
+      INSERT INTO ${name}.course_guard(guard_key) VALUES ('PLANNING_DATA');
+      INSERT INTO ${name}.course_users(id,username,name,role,enabled,password_hash) VALUES
+        ('sample-planner','sample_planner','李工（示例）','planner',true,''),
+        ('sample-manager','sample_manager','王主任（示例）','production_manager',true,'');
     END $copy$`);
+  await seedDefense(client, name);
 }
 
 // SET LOCAL expires at transaction end, even on pooled connections. No public fallback.
